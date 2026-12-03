@@ -392,7 +392,10 @@ class CatalogPersistenceTest {
         .isEqualTo(proofId.toString());
     assertThat(payload.path("attachments").get(0).path("offerIndex").asInt()).isZero();
     assertThat(
-            catalog.offerSnapshot(result.offerIds().getFirst()).orElseThrow().payload()
+            catalog
+                .offerSnapshot(result.offerIds().getFirst())
+                .orElseThrow()
+                .payload()
                 .path("attachments"))
         .isEmpty();
   }
