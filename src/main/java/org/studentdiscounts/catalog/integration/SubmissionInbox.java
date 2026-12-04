@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.studentdiscounts.catalog.lifecycle.SubmissionNotices;
 import org.studentdiscounts.catalog.publication.ReviewedSubmission;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -17,10 +18,13 @@ public class SubmissionInbox {
   public static final String METADATA = "catalog.publication.metadata.v1";
   private final NamedParameterJdbcTemplate jdbc;
   private final ObjectMapper json;
+  private final SubmissionNotices notices;
 
-  public SubmissionInbox(NamedParameterJdbcTemplate jdbc, ObjectMapper json) {
+  public SubmissionInbox(
+      NamedParameterJdbcTemplate jdbc, ObjectMapper json, SubmissionNotices notices) {
     this.jdbc = jdbc;
     this.json = json;
+    this.notices = notices;
   }
 
   @Transactional
@@ -178,6 +182,7 @@ public class SubmissionInbox {
         WHERE submission_id=:id
         """,
         params);
+    notices.refresh(submission);
   }
 
   private void saveMetadata(UUID submission, JsonNode data) {

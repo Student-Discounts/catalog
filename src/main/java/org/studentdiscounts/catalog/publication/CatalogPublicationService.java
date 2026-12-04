@@ -13,12 +13,12 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.studentdiscounts.catalog.events.CatalogEvents;
+import org.studentdiscounts.catalog.events.WorkflowOutbox;
 import org.studentdiscounts.catalog.model.*;
-import org.studentdiscounts.catalog.persistence.CatalogIds;
 import org.studentdiscounts.catalog.persistence.CatalogRepository;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -29,19 +29,22 @@ public class CatalogPublicationService {
   private final NamedParameterJdbcTemplate jdbc;
   private final ObjectMapper json;
   private final Clock clock;
-  private final org.studentdiscounts.catalog.events.CatalogEvents events;
+  private final CatalogEvents events;
+  private final WorkflowOutbox workflow;
 
   public CatalogPublicationService(
       CatalogRepository catalog,
       NamedParameterJdbcTemplate jdbc,
       ObjectMapper json,
       Clock clock,
-      org.studentdiscounts.catalog.events.CatalogEvents events) {
+      CatalogEvents events,
+      WorkflowOutbox workflow) {
     this.catalog = catalog;
     this.jdbc = jdbc;
     this.json = json;
     this.clock = clock;
     this.events = events;
+    this.workflow = workflow;
   }
 
   @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NESTED)
@@ -81,6 +84,9 @@ public class CatalogPublicationService {
             });
     if (receipts.isEmpty()) throw new CatalogConflict("VERSION_IDENTITY_CONFLICT");
     if (receipts.getFirst().result() != null) return receipts.getFirst().result();
+    if (reviewed.type() != ReviewedSubmission.Type.CHANGE && earlierVersionPublished(reviewed)) {
+      throw new CatalogConflict("SUBMISSION_ALREADY_PUBLISHED");
+    }
     Instant now = clock.instant();
     ZoneId zone = ZoneId.of(reviewed.resolvedTimezone());
     for (OfferData offer : reviewed.payload().offers()) {
@@ -135,8 +141,19 @@ public class CatalogPublicationService {
             "version",
             reviewed.versionId()));
     events.record(place.id(), ids);
-    saveOutbox(reviewed, ids, now);
+    saveOutbox(reviewed, ids);
     return new PublicationResult(place.id(), ids, now);
+  }
+
+  private boolean earlierVersionPublished(ReviewedSubmission reviewed) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            """
+            SELECT EXISTS(SELECT 1 FROM catalog_publications
+              WHERE submission_id=:submission AND version_id<>:version AND published_at IS NOT NULL)
+            """,
+            Map.of("submission", reviewed.submissionId(), "version", reviewed.versionId()),
+            Boolean.class));
   }
 
   private Place resolvePlace(ReviewedSubmission reviewed, ZoneId zone, Instant now) {
@@ -155,36 +172,16 @@ public class CatalogPublicationService {
     return catalog.updatePlace(data, zone, reviewed.basePlaceRowVersion(), now);
   }
 
-  private void saveOutbox(ReviewedSubmission reviewed, List<UUID> ids, Instant now) {
-    UUID id = CatalogIds.newId();
-    ObjectNode event =
-        json.createObjectNode()
-            .put("eventId", id.toString())
-            .put("eventType", "OfferPublished")
-            .put("schemaVersion", 1)
-            .put("producer", "catalog")
-            .put("occurredAt", now.toString())
-            .put("correlationId", reviewed.correlationId());
+  private void saveOutbox(ReviewedSubmission reviewed, List<UUID> ids) {
     ObjectNode data =
-        event
-            .putObject("data")
-            .put("submissionId", reviewed.submissionId().toString())
-            .put("versionId", reviewed.versionId().toString())
-            .put("versionNo", reviewed.versionNo())
-            .put("expectedRowVersion", reviewed.expectedSubmissionRowVersion());
+        workflow.reviewedTuple(
+            reviewed.submissionId(),
+            reviewed.versionId(),
+            reviewed.versionNo(),
+            reviewed.expectedSubmissionRowVersion());
     var offers = data.putArray("offerIds");
     ids.forEach(value -> offers.add(value.toString()));
-    jdbc.update(
-        """
-        INSERT INTO catalog_outbox(id,version_id,topic,message_key,payload,occurred_at)
-        VALUES(:id,:version,'submission.workflow.v1',:key,cast(:payload as jsonb),:now)
-        """,
-        new MapSqlParameterSource()
-            .addValue("id", id)
-            .addValue("version", reviewed.versionId())
-            .addValue("key", reviewed.submissionId())
-            .addValue("payload", json.writeValueAsString(event))
-            .addValue("now", Timestamp.from(now)));
+    workflow.record("OfferPublished", reviewed.correlationId(), data, reviewed.versionId());
   }
 
   private String fingerprint(ReviewedSubmission reviewed) {

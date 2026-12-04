@@ -144,7 +144,7 @@ class CatalogPersistenceTest {
             jdbc.getJdbcTemplate()
                 .queryForObject(
                     "SELECT count(*) FROM flyway_schema_history WHERE success", Integer.class))
-        .isEqualTo(6);
+        .isEqualTo(7);
   }
 
   @Test
@@ -1263,7 +1263,7 @@ class CatalogPersistenceTest {
       assertThat(
               old.queryForObject(
                   "SELECT count(*) FROM flyway_schema_history WHERE success", Integer.class))
-          .isEqualTo(6);
+          .isEqualTo(7);
     } finally {
       jdbc.getJdbcTemplate().execute("DROP DATABASE " + database + " WITH (FORCE)");
     }
