@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Student Discounts — public Catalog API",
-    "version": "0.3.0",
-    "description": "Public card data and moderator lifecycle commands. Internal /catalog/v1 routes are not public gateway routes. Schedule is displayed; only status and overall validity dates filter offers. Moderation routes require an auth access token with the REPORT_REVIEW permission (docs contract ACCESS-TOKEN)."
+    "version": "0.4.0",
+    "description": "Public card data and moderator lifecycle commands. Internal /catalog/v1 routes are not public gateway routes. Schedule is displayed; only status and overall validity dates filter offers. Moderation routes require an auth access token with the REPORT_REVIEW permission (docs contract ACCESS-TOKEN). Duplicate lookup (FR-017) returns candidate places for a new card; it never merges cards."
   },
   "paths": {
     "/api/v1/catalog/places/{id}": {
@@ -608,6 +608,233 @@
           }
         }
       }
+    },
+    "/api/v1/catalog/places/duplicates": {
+      "get": {
+        "operationId": "findDuplicatePlaces",
+        "summary": "Возможные дубликаты среди опубликованных мест",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            }
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Place name; compared without generic venue words"
+          },
+          {
+            "name": "addressLine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "description": "Street address; abbreviations, house word, punctuation and word order are ignored"
+          },
+          {
+            "name": "conditions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "description": "Offer conditions to compare with offers of every candidate"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidates ordered by same address, name similarity, distance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateCandidates"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query: INVALID_QUERY or MALFORMED_REQUEST",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable: DEPENDENCY_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/moderation/places/duplicates": {
+      "get": {
+        "operationId": "findDuplicatePlacesForModeration",
+        "summary": "Возможные дубликаты среди всех мест, включая скрытые",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            }
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Place name; compared without generic venue words"
+          },
+          {
+            "name": "addressLine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "description": "Street address; abbreviations, house word, punctuation and word order are ignored"
+          },
+          {
+            "name": "conditions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "description": "Offer conditions to compare with offers of every candidate"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidates ordered by same address, name similarity, distance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateCandidates"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query: INVALID_QUERY or MALFORMED_REQUEST",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token: UNAUTHORIZED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No REPORT_REVIEW permission: FORBIDDEN",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Auth keys or database unavailable: DEPENDENCY_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1078,6 +1305,147 @@
             "items": {
               "$ref": "#/components/schemas/OfferState"
             }
+          }
+        }
+      },
+      "DuplicateReason": {
+        "type": "string",
+        "enum": [
+          "SAME_ADDRESS",
+          "NEARBY",
+          "SIMILAR_NAME",
+          "SIMILAR_OFFER"
+        ],
+        "description": "SAME_ADDRESS: same normalized address within 2 km; NEARBY: within 50 m; SIMILAR_NAME: name similarity >= 0.5 within 1 km; SIMILAR_OFFER: an offer of the place has conditions similarity >= 0.5"
+      },
+      "DuplicateOffer": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "conditions",
+          "discountType",
+          "discountValue"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "conditions": {
+            "type": "string"
+          },
+          "discountType": {
+            "type": "string",
+            "enum": [
+              "PERCENT",
+              "FIXED_AMOUNT",
+              "SPECIAL_PRICE",
+              "FREE_ITEM",
+              "OTHER"
+            ]
+          },
+          "discountValue": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "validUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "conditionsSimilarity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Null when the query has no conditions"
+          }
+        }
+      },
+      "DuplicateCandidate": {
+        "type": "object",
+        "required": [
+          "placeId",
+          "name",
+          "city",
+          "addressLine",
+          "location",
+          "categoryCode",
+          "distanceMeters",
+          "reasons",
+          "offers"
+        ],
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "addressLine": {
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location"
+          },
+          "categoryCode": {
+            "type": "string"
+          },
+          "distanceMeters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nameSimilarity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Null when the query has no name"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateReason"
+            },
+            "minItems": 1
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateOffer"
+            },
+            "description": "Public route: only ACTIVE offers within validity; moderation route: every offer"
+          }
+        }
+      },
+      "DuplicateCandidates": {
+        "type": "object",
+        "required": [
+          "candidates"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateCandidate"
+            },
+            "maxItems": 20
           }
         }
       }
