@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Student Discounts — public Catalog API",
-    "version": "0.2.0",
-    "description": "Only public card data. Internal /catalog/v1 routes are not public gateway routes. Schedule is displayed; only status and overall validity dates filter offers."
+    "version": "0.3.0",
+    "description": "Public card data and moderator lifecycle commands. Internal /catalog/v1 routes are not public gateway routes. Schedule is displayed; only status and overall validity dates filter offers. Moderation routes require an auth access token with the REPORT_REVIEW permission (docs contract ACCESS-TOKEN)."
   },
   "paths": {
     "/api/v1/catalog/places/{id}": {
@@ -44,6 +44,560 @@
           },
           "404": {
             "description": "Место отсутствует либо нет публичных предложений",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/moderation/offers/{id}": {
+      "get": {
+        "operationId": "getModeratedOffer",
+        "summary": "Состояние предложения, его публикация и история действий",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/moderation/places/{id}": {
+      "get": {
+        "operationId": "getModeratedPlace",
+        "summary": "Место и все предложения, включая скрытые",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/moderation/offers/{id}/suspend": {
+      "post": {
+        "operationId": "suspendOffer",
+        "summary": "Скрыть предложение до проверки",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied or already applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LifecycleResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body: INVALID_REASON, MALFORMED_REQUEST",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Transition not allowed: INVALID_TRANSITION",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/moderation/offers/{id}/restore": {
+      "post": {
+        "operationId": "restoreOffer",
+        "summary": "Вернуть предложение, пока другое предложение той же версии опубликовано",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied or already applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LifecycleResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body: INVALID_REASON, MALFORMED_REQUEST",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Transition not allowed: INVALID_TRANSITION, REOPEN_REQUIRED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/moderation/offers/{id}/archive": {
+      "post": {
+        "operationId": "archiveOffer",
+        "summary": "Окончательно убрать предложение",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied or already applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LifecycleResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body: INVALID_REASON, MALFORMED_REQUEST",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Transition not allowed: INVALID_TRANSITION",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/moderation/places/{id}/archive": {
+      "post": {
+        "operationId": "archivePlace",
+        "summary": "Место закрылось: архив всех предложений",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied or already applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LifecycleResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body: INVALID_REASON, MALFORMED_REQUEST",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -294,6 +848,244 @@
             "type": "string"
           }
         }
+      },
+      "OfferStatus": {
+        "type": "string",
+        "enum": [
+          "ACTIVE",
+          "EXPIRED",
+          "SUSPENDED",
+          "ARCHIVED"
+        ]
+      },
+      "ReasonRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Shown to the submission author through Submission"
+          }
+        }
+      },
+      "StatusChange": {
+        "type": "object",
+        "required": [
+          "offerId",
+          "previousStatus",
+          "status"
+        ],
+        "properties": {
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "previousStatus": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus"
+          }
+        }
+      },
+      "LifecycleResult": {
+        "type": "object",
+        "required": [
+          "placeId",
+          "changes"
+        ],
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusChange"
+            },
+            "description": "Empty when the command was already applied"
+          }
+        }
+      },
+      "LifecycleEntry": {
+        "type": "object",
+        "required": [
+          "action",
+          "fromStatus",
+          "toStatus",
+          "reason",
+          "occurredAt"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "SUSPEND",
+              "RESTORE",
+              "ARCHIVE",
+              "REINSTATE"
+            ]
+          },
+          "fromStatus": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "toStatus": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "actorId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for REINSTATE after a repeated approval"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Publication": {
+        "type": "object",
+        "properties": {
+          "submissionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "versionNo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "OfferState": {
+        "type": "object",
+        "required": [
+          "id",
+          "placeId",
+          "status",
+          "rowVersion",
+          "conditions",
+          "lastVerifiedAt",
+          "publication",
+          "history"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "placeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "rowVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "conditions": {
+            "type": "string"
+          },
+          "validFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "validUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "lastVerifiedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publication": {
+            "$ref": "#/components/schemas/Publication"
+          },
+          "knownSubmissionStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last status Catalog received from Submission; may lag"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LifecycleEntry"
+            }
+          }
+        }
+      },
+      "PlaceState": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "city",
+          "addressLine",
+          "rowVersion",
+          "offers"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "addressLine": {
+            "type": "string"
+          },
+          "rowVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfferState"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
       }
     }
   }

@@ -98,7 +98,48 @@ CATALOG_SCHEMA_REGISTRY_URL=http://localhost:18085 ./scripts/register-search-sch
 
 В ответе есть условия, категория, даты, расписание и тип/ссылка источника. Нет `source.note`, вложений-подтверждений, ссылок на заявки и внутренних версий. Старый `/catalog/v1` сохраняет расширенные ответы для Submission и должен оставаться во внутренней сети. При публикации через Gateway разрешать только `/api/v1/catalog/**`, не весь порт сервиса.
 
-## 5. Настройки
+## 5. Приостановка и архив
+
+Видимостью опубликованных предложений владеет каталог: в C4 у него «жизненный цикл публикации», в описании Moderation сказано, что приостановка, архив и фактическая видимость принадлежат Catalog, а жалобы сами ничего не скрывают. Решение по видимости модератор принимает в каталоге.
+
+Маршруты `/api/v1/catalog/moderation/**` требуют access-токен auth с разрешением `REPORT_REVIEW` (роли `MODERATOR` и `SENIOR_MODERATOR` по таблице прав docs#22).
+
+| Маршрут | Что делает |
+|---|---|
+| `GET offers/{id}` | Состояние предложения, его публикация, известный каталогу статус заявки и история действий |
+| `GET places/{id}` | Место и все его предложения, включая скрытые |
+| `POST offers/{id}/suspend` | ACTIVE или EXPIRED → SUSPENDED |
+| `POST offers/{id}/restore` | SUSPENDED → ACTIVE, или EXPIRED, если срок уже прошёл. Только пока другое предложение той же версии остаётся опубликованным, иначе `409 REOPEN_REQUIRED` |
+| `POST offers/{id}/archive` | ACTIVE, EXPIRED или SUSPENDED → ARCHIVED, окончательно |
+| `POST places/{id}/archive` | Архив всех предложений места, когда место закрылось |
+
+Тело команды — `{"reason": "..."}`, от 1 до 2000 символов без крайних пробелов. Причина уходит автору заявки через Submission, поэтому её пишут для автора. Повтор команды над уже переведённым предложением возвращает 200 с пустым `changes` и событий не создаёт. Ошибки: 400 `INVALID_REASON` или `MALFORMED_REQUEST`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `INVALID_TRANSITION` или `REOPEN_REQUIRED`, 503 `DEPENDENCY_UNAVAILABLE`, если auth не отдаёт ключи.
+
+Каждое действие записывается в `catalog_lifecycle_actions`: кто, когда, из какого статуса в какой, причина и `X-Correlation-ID`. Таблица только дополняется, UPDATE и DELETE запрещены триггером.
+
+### Статус заявки
+
+В Submission один статус на заявку, а версия заявки публикует до пяти предложений. Поэтому каталог сообщает о версии целиком, глядя на её предложения, которые всё ещё ссылаются на эту версию:
+
+- есть ACTIVE или EXPIRED — заявка остаётся PUBLISHED, событий нет;
+- таких нет, есть SUSPENDED — `SubmissionSuspended`;
+- остались только ARCHIVED — `SubmissionArchived`.
+
+Истечение срока статус заявки не меняет. События идут в `submission.workflow.v1` по схеме `contracts/events/workflow-v1.schema.json` Submission: `submissionId`, `versionId`, `versionNo`, `expectedRowVersion`, `reason`, `producer=catalog`. `expectedRowVersion` — последняя версия строки заявки из `SubmissionStatusChanged`. Если каталог ещё не видел PUBLISHED или предыдущее уведомление ещё не применено, событие ждёт следующего `SubmissionStatusChanged`. На одну версию строки заявки уходит не больше одного уведомления.
+
+### Повторное открытие
+
+Вернуть целиком скрытую версию можно только через Moderation: старший модератор открывает SUSPENDED-заявку заново (REOPEN), модератор снова одобряет. Получив подтверждённое APPROVED уже опубликованной версии, каталог возвращает её SUSPENDED-предложения в выдачу (действие `REINSTATE` без автора) и отправляет `OfferPublished` с прежними `offerIds` и новой `expectedRowVersion`.
+
+Если после повторного открытия автор отправил новую версию заявки на новое место или скидку, второе место не создаётся: публикация получает BLOCKED с кодом `SUBMISSION_ALREADY_PUBLISHED`. Как применять такую версию к уже опубликованной карточке — открытый вопрос к владельцу Submission и Moderation.
+
+Search в `feature/search-core` исключает из выдачи всё, кроме ACTIVE, и получает новый статус через `CatalogChanged`.
+
+### Проверка токена
+
+По контракту docs#22 (PR ещё открыт): RS256, ключи из JWKS auth напрямую, `iss`, `aud=student-discounts-api`, `exp`, `sub` и `sid` в формате UUID, `roles` — массив строк, незнакомые роли пропускаются. Публичные и внутренние маршруты токен не читают совсем, поэтому просроченный токен в запросе публичной карточки её не ломает. Коды 401 и 403 — `UNAUTHORIZED` и `FORBIDDEN`, как в Submission. В черновике docs#22 предложены `unauthorized` и `access_denied` — нужно выбрать один вариант для всех сервисов.
+
+## 6. Настройки
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
@@ -111,10 +152,12 @@ CATALOG_SCHEMA_REGISTRY_URL=http://localhost:18085 ./scripts/register-search-sch
 | `CATALOG_EXPIRATION_ENABLED` | true | Перевод истёкших ACTIVE в EXPIRED |
 | `CATALOG_EXPIRATION_DELAY_MS` | 60000 | Период проверки |
 | `CATALOG_BOOTSTRAP_ENABLED` | true | Первоначальные события для данных до V3 |
+| `CATALOG_AUTH_ISSUER` | http://localhost:8080 | Ожидаемый `iss`, совпадает с `SD_AUTH_ISSUER` сервиса auth |
+| `CATALOG_AUTH_JWK_SET_URI` | http://localhost:8080/.well-known/jwks.json | JWKS auth, напрямую, не через шлюз |
 
 Транспортные обработчики выключены до настройки брокера, Registry и прав. Это не отключает формирование durable outbox. Секреты не входят в репозиторий; Kafka TLS/SASL и Registry-аутентификация задаются стандартными `spring.kafka.*` свойствами. Право записи в metadata/events принадлежит только доверенному Submission. Поле `producer` само по себе не аутентифицирует отправителя.
 
-## 6. Методика проверки
+## 7. Методика проверки
 
 Как в Submission: Java 25, отдельные прикладные сервисы, SQL и транзакции, реальные PostgreSQL/Kafka для интеграционных проверок, сохранение идентификаторов при повторе, отсутствие зависимости сборки от репозиториев коллег.
 
