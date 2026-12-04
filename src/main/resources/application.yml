@@ -44,12 +44,28 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,info,prometheus
   endpoint:
     health:
       show-details: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+logging:
+  pattern:
+    level: '%5p [correlationId=%X{correlationId:-}]'
 
 catalog:
+  metrics:
+    sample-delay-ms: ${CATALOG_METRICS_SAMPLE_DELAY_MS:15000}
   expiration:
     enabled: ${CATALOG_EXPIRATION_ENABLED:true}
     delay-ms: ${CATALOG_EXPIRATION_DELAY_MS:60000}

@@ -5,16 +5,14 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Optional;
-import java.util.regex.Pattern;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import org.studentdiscounts.catalog.observability.CorrelationIdFilter;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 public final class CatalogProblems {
   private static final URI ABOUT_BLANK = URI.create("about:blank");
-  private static final String CORRELATION_HEADER = "X-Correlation-ID";
-  private static final Pattern CORRELATION_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
   private CatalogProblems() {}
 
@@ -27,10 +25,10 @@ public final class CatalogProblems {
   }
 
   public static Optional<String> correlationId(HttpServletRequest request) {
-    String value = request.getHeader(CORRELATION_HEADER);
-    return value != null && CORRELATION_ID.matcher(value).matches()
-        ? Optional.of(value)
-        : Optional.empty();
+    if (request.getAttribute(CorrelationIdFilter.ATTRIBUTE) instanceof String assigned)
+      return Optional.of(assigned);
+    String supplied = request.getHeader(CorrelationIdFilter.HEADER);
+    return CorrelationIdFilter.isSafe(supplied) ? Optional.of(supplied) : Optional.empty();
   }
 
   public static void write(
