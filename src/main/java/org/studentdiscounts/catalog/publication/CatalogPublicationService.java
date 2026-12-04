@@ -10,14 +10,18 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.studentdiscounts.catalog.events.CatalogEvents;
 import org.studentdiscounts.catalog.events.WorkflowOutbox;
+import org.studentdiscounts.catalog.lifecycle.OfferLifecycle;
 import org.studentdiscounts.catalog.model.*;
 import org.studentdiscounts.catalog.persistence.CatalogRepository;
 import tools.jackson.databind.ObjectMapper;
@@ -31,6 +35,7 @@ public class CatalogPublicationService {
   private final Clock clock;
   private final CatalogEvents events;
   private final WorkflowOutbox workflow;
+  private final OfferLifecycle lifecycle;
 
   public CatalogPublicationService(
       CatalogRepository catalog,
@@ -38,13 +43,15 @@ public class CatalogPublicationService {
       ObjectMapper json,
       Clock clock,
       CatalogEvents events,
-      WorkflowOutbox workflow) {
+      WorkflowOutbox workflow,
+      OfferLifecycle lifecycle) {
     this.catalog = catalog;
     this.jdbc = jdbc;
     this.json = json;
     this.clock = clock;
     this.events = events;
     this.workflow = workflow;
+    this.lifecycle = lifecycle;
   }
 
   @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NESTED)
@@ -84,9 +91,10 @@ public class CatalogPublicationService {
             });
     if (receipts.isEmpty()) throw new CatalogConflict("VERSION_IDENTITY_CONFLICT");
     if (receipts.getFirst().result() != null) return receipts.getFirst().result();
-    if (reviewed.type() != ReviewedSubmission.Type.CHANGE && earlierVersionPublished(reviewed)) {
-      throw new CatalogConflict("SUBMISSION_ALREADY_PUBLISHED");
-    }
+    Optional<EarlierPublication> earlier =
+        reviewed.type() == ReviewedSubmission.Type.CHANGE
+            ? Optional.empty()
+            : latestEarlierPublication(reviewed);
     Instant now = clock.instant();
     ZoneId zone = ZoneId.of(reviewed.resolvedTimezone());
     for (OfferData offer : reviewed.payload().offers()) {
@@ -98,7 +106,15 @@ public class CatalogPublicationService {
     if (!catalog.lockActiveCategory(reviewed.payload().place().categoryCode())) {
       throw new CatalogConflict("CATEGORY_NOT_ACTIVE");
     }
-    Place place = resolvePlace(reviewed, zone, now);
+    Place place =
+        earlier.isPresent() && reviewed.type() == ReviewedSubmission.Type.NEW_PLACE
+            ? republishedPlace(reviewed, earlier.orElseThrow(), zone, now)
+            : resolvePlace(reviewed, zone, now);
+    Map<UUID, List<UUID>> replaced =
+        earlier.isPresent()
+            ? lifecycle.replaceEarlierPublications(
+                reviewed.submissionId(), reviewed.versionId(), reviewed.correlationId())
+            : Map.of();
     List<UUID> ids = new ArrayList<>();
     for (int i = 0; i < reviewed.payload().offers().size(); i++) {
       OfferData data = reviewed.payload().offers().get(i);
@@ -107,11 +123,19 @@ public class CatalogPublicationService {
         Offer current =
             catalog.lockOffer(data.id()).orElseThrow(() -> new CatalogConflict("OFFER_NOT_FOUND"));
         if (!current.placeId().equals(place.id())
-            || current.rowVersion() != reviewed.baseOfferRowVersion()) {
+            || current.rowVersion() != reviewed.baseOfferRowVersion()
+            || !acceptsChange(current, reviewed)) {
           throw new CatalogConflict("CATALOG_VERSION_CONFLICT");
         }
         catalog.updateOffer(
-            current.id(), data, reviewed.versionId(), reviewed.baseOfferRowVersion(), now);
+            current.id(),
+            data,
+            reviewed.versionId(),
+            reviewed.baseOfferRowVersion(),
+            current.status(),
+            now);
+        if (current.status() == OfferStatus.SUSPENDED)
+          lifecycle.recordReinstatedByCorrection(current, reviewed.correlationId());
         id = current.id();
       } else {
         id = catalog.insertOffer(place.id(), data, reviewed.versionId(), now);
@@ -128,7 +152,8 @@ public class CatalogPublicationService {
     }
     jdbc.update(
         """
-        UPDATE catalog_publications SET place_id=:place,offer_ids=cast(:offers as uuid[]),published_at=:now
+        UPDATE catalog_publications SET place_id=:place,offer_ids=cast(:offers as uuid[]),published_at=:now,
+          place_row_version=:placeVersion
         WHERE version_id=:version
         """,
         Map.of(
@@ -138,21 +163,72 @@ public class CatalogPublicationService {
             "{" + String.join(",", ids.stream().map(UUID::toString).toList()) + "}",
             "now",
             Timestamp.from(now),
+            "placeVersion",
+            place.rowVersion(),
             "version",
             reviewed.versionId()));
-    events.record(place.id(), ids);
+    Set<UUID> changed = new LinkedHashSet<>(ids);
+    changed.addAll(replaced.getOrDefault(place.id(), List.of()));
+    events.record(place.id(), changed);
+    replaced.forEach((otherPlace, offers) -> {
+      if (!otherPlace.equals(place.id())) events.record(otherPlace, offers);
+    });
     saveOutbox(reviewed, ids);
     return new PublicationResult(place.id(), ids, now);
   }
 
-  private boolean earlierVersionPublished(ReviewedSubmission reviewed) {
+  private Optional<EarlierPublication> latestEarlierPublication(ReviewedSubmission reviewed) {
+    return jdbc
+        .query(
+            """
+            SELECT p.place_id,p.place_row_version,v.payload::text FROM catalog_publications p
+            LEFT JOIN catalog_submission_versions v ON v.version_id=p.version_id
+            WHERE p.submission_id=:submission AND p.version_id<>:version AND p.published_at IS NOT NULL
+            ORDER BY p.version_no DESC LIMIT 1
+            """,
+            Map.of("submission", reviewed.submissionId(), "version", reviewed.versionId()),
+            (rs, n) ->
+                new EarlierPublication(
+                    rs.getObject(1, UUID.class),
+                    rs.getObject(2, Integer.class),
+                    rs.getString(3) == null
+                        ? null
+                        : json.treeToValue(
+                            json.readTree(rs.getString(3)).path("place"), PlaceData.class)))
+        .stream()
+        .findFirst();
+  }
+
+  private Place republishedPlace(
+      ReviewedSubmission reviewed, EarlierPublication earlier, ZoneId zone, Instant now) {
+    Place current =
+        catalog
+            .lockPlace(earlier.placeId())
+            .orElseThrow(() -> new CatalogConflict("PLACE_NOT_FOUND"));
+    PlaceData requested = reviewed.payload().place().identified(current.id());
+    if (current.data().equals(requested) && current.timezone().equals(zone)) return current;
+    if (reviewed.payload().place().equals(earlier.place())) return current;
+    if (earlier.placeRowVersion() == null || current.rowVersion() != earlier.placeRowVersion())
+      throw new CatalogConflict("PLACE_VERSION_CONFLICT");
+    return catalog.updatePlace(requested, zone, current.rowVersion(), now);
+  }
+
+  private boolean acceptsChange(Offer current, ReviewedSubmission reviewed) {
+    return switch (current.status()) {
+      case ACTIVE, EXPIRED -> true;
+      case SUSPENDED -> publishedBySubmission(current.approvedVersionId(), reviewed.submissionId());
+      case ARCHIVED -> false;
+    };
+  }
+
+  private boolean publishedBySubmission(UUID versionId, UUID submissionId) {
     return Boolean.TRUE.equals(
         jdbc.queryForObject(
             """
             SELECT EXISTS(SELECT 1 FROM catalog_publications
-              WHERE submission_id=:submission AND version_id<>:version AND published_at IS NOT NULL)
+              WHERE version_id=:version AND submission_id=:submission AND published_at IS NOT NULL)
             """,
-            Map.of("submission", reviewed.submissionId(), "version", reviewed.versionId()),
+            Map.of("version", versionId, "submission", submissionId),
             Boolean.class));
   }
 
@@ -198,4 +274,6 @@ public class CatalogPublicationService {
   }
 
   private record Receipt(PublicationResult result) {}
+
+  private record EarlierPublication(UUID placeId, Integer placeRowVersion, PlaceData place) {}
 }

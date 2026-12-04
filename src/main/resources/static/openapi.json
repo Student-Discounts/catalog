@@ -929,7 +929,8 @@
               "SUSPEND",
               "RESTORE",
               "ARCHIVE",
-              "REINSTATE"
+              "REINSTATE",
+              "REPLACE"
             ]
           },
           "fromStatus": {
@@ -944,7 +945,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Null for REINSTATE after a repeated approval"
+            "description": "Null for system actions: REINSTATE after a repeated approval, REPLACE when a corrected version supersedes the earlier publication"
           },
           "reason": {
             "type": "string"

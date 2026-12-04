@@ -14,6 +14,7 @@ import org.springframework.security.oauth2.server.resource.web.authentication.Be
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.firewall.RequestRejectedHandler;
 import org.studentdiscounts.catalog.api.CatalogProblems;
 import tools.jackson.databind.ObjectMapper;
 
@@ -64,7 +65,16 @@ public class CatalogSecurity {
   @Bean
   @Order(2)
   SecurityFilterChain publicChain(HttpSecurity http) throws Exception {
-    return stateless(http).authorizeHttpRequests(access -> access.anyRequest().permitAll()).build();
+    return stateless(http)
+        .headers(headers -> headers.cacheControl(cache -> cache.disable()))
+        .authorizeHttpRequests(access -> access.anyRequest().permitAll())
+        .build();
+  }
+
+  @Bean
+  RequestRejectedHandler malformedRequests(ObjectMapper json) {
+    return (request, response, rejected) ->
+        CatalogProblems.write(json, request, response, 400, "MALFORMED_REQUEST");
   }
 
   private static HttpSecurity stateless(HttpSecurity http) throws Exception {

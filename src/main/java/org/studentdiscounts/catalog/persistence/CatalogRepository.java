@@ -155,17 +155,26 @@ public class CatalogRepository {
     return id;
   }
 
-  public void updateOffer(UUID id, OfferData data, UUID versionId, int expected, Instant now) {
+  public void updateOffer(
+      UUID id,
+      OfferData data,
+      UUID versionId,
+      int expected,
+      OfferStatus expectedStatus,
+      Instant now) {
     int count =
         jdbc.update(
             """
             UPDATE offers SET conditions=:conditions, discount_type=cast(:discountType as discount_type),
             discount_value=:value, source_type=cast(:sourceType as source_type), source_url=:url,
             source_note=:note, valid_from=:from, valid_until=:until, last_verified_at=:now,
-            approved_version_id=:version, row_version=row_version+1, updated_at=:now
-            WHERE id=:id AND row_version=:expected AND status='ACTIVE'
+            approved_version_id=:version, status='ACTIVE', row_version=row_version+1, updated_at=:now
+            WHERE id=:id AND row_version=:expected AND status=cast(:expectedStatus as offer_status)
             """,
-            offerParams(data, versionId, now).addValue("id", id).addValue("expected", expected));
+            offerParams(data, versionId, now)
+                .addValue("id", id)
+                .addValue("expected", expected)
+                .addValue("expectedStatus", expectedStatus.name()));
     if (count != 1)
       throw new org.studentdiscounts.catalog.publication.CatalogConflict(
           "CATALOG_VERSION_CONFLICT");

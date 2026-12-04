@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ import org.studentdiscounts.catalog.persistence.CatalogRepository;
 @Service
 public class OfferLifecycle {
   static final String REAPPROVED_REASON = "SUBMISSION_REAPPROVED";
+  static final String REPLACED_REASON = "SUBMISSION_VERSION_REPLACED";
   private static final Set<OfferStatus> SUSPENDABLE =
       EnumSet.of(OfferStatus.ACTIVE, OfferStatus.EXPIRED);
   private static final Set<OfferStatus> ARCHIVABLE =
@@ -55,7 +57,8 @@ public class OfferLifecycle {
     SUSPEND,
     RESTORE,
     ARCHIVE,
-    REINSTATE
+    REINSTATE,
+    REPLACE
   }
 
   public record StatusChange(UUID offerId, OfferStatus previousStatus, OfferStatus status) {}
@@ -95,7 +98,9 @@ public class OfferLifecycle {
 
   @Transactional
   public LifecycleResult archivePlace(UUID placeId, ModeratorCommand command) {
-    repository.lockPlace(placeId).orElseThrow(() -> new CatalogRequestRejected(404, "NOT_FOUND"));
+    repository.place(placeId).orElseThrow(() -> new CatalogRequestRejected(404, "NOT_FOUND"));
+    lockSubmissions("o.place_id=:id", placeId);
+    repository.lockPlace(placeId).orElseThrow();
     List<StatusChange> changes = new ArrayList<>();
     for (UUID offerId : offerIds(placeId)) {
       Offer offer = repository.lockOffer(offerId).orElseThrow();
@@ -139,11 +144,65 @@ public class OfferLifecycle {
     return reinstated;
   }
 
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Map<UUID, List<UUID>> replaceEarlierPublications(
+      UUID submissionId, UUID versionId, String correlationId) {
+    var offers =
+        jdbc.query(
+            """
+            SELECT o.id FROM offers o
+            JOIN catalog_publications p ON p.version_id=o.approved_version_id
+            WHERE p.submission_id=:submission AND p.version_id<>:version
+              AND p.published_at IS NOT NULL AND o.status<>'ARCHIVED'
+            ORDER BY o.place_id,o.id
+            """,
+            Map.of("submission", submissionId, "version", versionId),
+            (rs, n) -> rs.getObject(1, UUID.class));
+    Map<UUID, List<UUID>> replaced = new LinkedHashMap<>();
+    for (UUID offerId : offers) {
+      Offer offer = repository.lockOffer(offerId).orElseThrow();
+      if (offer.status() == OfferStatus.ARCHIVED) continue;
+      record(offer, OfferStatus.ARCHIVED, Action.REPLACE, null, REPLACED_REASON, correlationId);
+      replaced.computeIfAbsent(offer.placeId(), ignored -> new ArrayList<>()).add(offerId);
+    }
+    return replaced;
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void recordReinstatedByCorrection(Offer suspended, String correlationId) {
+    if (suspended.status() != OfferStatus.SUSPENDED)
+      throw new IllegalStateException("offer.status");
+    journal(
+        suspended,
+        OfferStatus.ACTIVE,
+        Action.REINSTATE,
+        null,
+        REAPPROVED_REASON,
+        correlationId,
+        clock.instant());
+  }
+
   private Offer lockedOffer(UUID offerId) {
     Offer current =
         repository.offer(offerId).orElseThrow(() -> new CatalogRequestRejected(404, "NOT_FOUND"));
+    lockSubmissions("o.id=:id", offerId);
     repository.lockPlace(current.placeId()).orElseThrow();
     return repository.lockOffer(offerId).orElseThrow();
+  }
+
+  private void lockSubmissions(String offerFilter, UUID id) {
+    jdbc.query(
+        """
+        SELECT s.submission_id FROM catalog_submission_state s
+        WHERE s.submission_id IN (
+          SELECT p.submission_id FROM offers o
+          JOIN catalog_publications p ON p.version_id=o.approved_version_id
+          WHERE p.published_at IS NOT NULL AND %s)
+        ORDER BY s.submission_id FOR UPDATE OF s
+        """
+            .formatted(offerFilter),
+        Map.of("id", id),
+        (rs, n) -> rs.getObject(1, UUID.class));
   }
 
   private List<UUID> offerIds(UUID placeId) {
@@ -198,6 +257,18 @@ public class OfferLifecycle {
                 .addValue("id", offer.id())
                 .addValue("now", Timestamp.from(now)));
     if (updated != 1) throw new IllegalStateException("offer.status");
+    journal(offer, target, action, actorId, reason, correlationId, now);
+    return new StatusChange(offer.id(), offer.status(), target);
+  }
+
+  private void journal(
+      Offer offer,
+      OfferStatus target,
+      Action action,
+      UUID actorId,
+      String reason,
+      String correlationId,
+      Instant now) {
     jdbc.update(
         """
         INSERT INTO catalog_lifecycle_actions(id,action,offer_id,from_status,to_status,
@@ -216,7 +287,6 @@ public class OfferLifecycle {
             .addValue("reason", reason)
             .addValue("correlation", correlationId)
             .addValue("now", Timestamp.from(now)));
-    return new StatusChange(offer.id(), offer.status(), target);
   }
 
   private LifecycleResult finish(UUID placeId, List<StatusChange> changes) {

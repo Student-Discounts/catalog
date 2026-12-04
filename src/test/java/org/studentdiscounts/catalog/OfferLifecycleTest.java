@@ -29,6 +29,11 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +51,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.studentdiscounts.catalog.integration.ApprovedPublicationWorker;
 import org.studentdiscounts.catalog.integration.SubmissionInbox;
 import org.studentdiscounts.catalog.integration.SubmissionPayloadHash;
@@ -109,6 +115,7 @@ class OfferLifecycleTest {
   @Autowired ObjectMapper json;
   @Autowired SubmissionInbox inbox;
   @Autowired ApprovedPublicationWorker worker;
+  @Autowired TransactionTemplate tx;
   @LocalServerPort int port;
 
   @BeforeEach
@@ -166,6 +173,18 @@ class OfferLifecycleTest {
         "UNAUTHORIZED");
     assertProblem(
         call("GET", path, token(claims("MODERATOR").claim("roles", "MODERATOR")), null),
+        401,
+        "UNAUTHORIZED");
+    assertProblem(
+        call("GET", path, token(claims("MODERATOR").expirationTime(null)), null),
+        401,
+        "UNAUTHORIZED");
+    assertProblem(
+        call("GET", path, token(claims("MODERATOR").claim("sid", null)), null),
+        401,
+        "UNAUTHORIZED");
+    assertProblem(
+        call("GET", path, token(claims("MODERATOR").claim("roles", null)), null),
         401,
         "UNAUTHORIZED");
 
@@ -382,34 +401,283 @@ class OfferLifecycleTest {
   }
 
   @Test
-  void newVersionOfPublishedNewPlaceIsBlockedInsteadOfDuplicatingPlace() throws Exception {
-    var publication = published(newPlace(1));
+  void correctedVersionAfterReopenReplacesEarlierOffersOnSamePlace() throws Exception {
+    var publication = published(newPlace(2));
     var first = publication.command();
+    for (UUID offer : publication.offers())
+      moderate("suspend", "offers", offer, "Адрес и условия устарели", 200);
+    reopenUntilChangesRequested(first);
     var second =
-        new ReviewedSubmission(
-            first.submissionId(),
-            UUID.randomUUID(),
-            2,
-            9,
-            first.type(),
-            new CardSnapshot(place(), List.of(offer("Уточнённые условия")), List.of()),
-            first.resolvedTimezone(),
-            null,
-            null,
-            first.correlationId());
-    receive(versionEvent(second, "SubmissionVersionCreated", 4));
+        correction(
+            first,
+            new CardSnapshot(
+                movedPlace(), List.of(offer("Скидка 20% по студенческому")), List.of()),
+            null);
+    receive(versionEvent(second, "SubmissionSubmitted", 8));
     receive(metadataEvent(second));
-    receive(statusEvent(second, 5, "IN_REVIEW", "APPROVED", 9));
+    receive(statusEvent(second, 9, "IN_REVIEW", "APPROVED", 12));
+    int searchEventsBefore = outbox("catalog.search.events").size();
 
+    assertThat(worker.publishBatch(10)).isEqualTo(1);
+    assertThat(publicationOutcome()).isEqualTo("PUBLISHED");
+    assertThat(count("places")).isEqualTo(1);
+    assertThat(catalog.place(publication.placeId()).orElseThrow().addressLine())
+        .isEqualTo("Кронверкский пр., 51");
+    for (UUID earlier : publication.offers())
+      assertThat(catalog.offer(earlier).orElseThrow().status()).isEqualTo(OfferStatus.ARCHIVED);
+    List<UUID> current = publishedOffers(second);
+    assertThat(current).hasSize(1).doesNotContainAnyElementsOf(publication.offers());
+    Offer fresh = catalog.offer(current.getFirst()).orElseThrow();
+    assertThat(fresh.status()).isEqualTo(OfferStatus.ACTIVE);
+    assertThat(fresh.placeId()).isEqualTo(publication.placeId());
+    assertThat(fresh.approvedVersionId()).isEqualTo(second.versionId());
+
+    var published = workflowEvents("OfferPublished");
+    assertThat(published).hasSize(2);
+    var data = published.getLast().path("data");
+    assertThat(data.path("versionId").asString()).isEqualTo(second.versionId().toString());
+    assertThat(data.path("versionNo").asInt()).isEqualTo(2);
+    assertThat(data.path("expectedRowVersion").asInt()).isEqualTo(12);
+    assertThat(data.path("offerIds")).hasSize(1);
+    assertThat(data.path("offerIds").get(0).asString()).isEqualTo(fresh.id().toString());
+
+    var replaced =
+        jdbc.queryForList(
+            "SELECT actor_id,reason,from_status::text AS from_status FROM catalog_lifecycle_actions"
+                + " WHERE action='REPLACE'",
+            Map.of());
+    assertThat(replaced).hasSize(2);
+    for (var row : replaced) {
+      assertThat(row.get("actor_id")).isNull();
+      assertThat(row.get("reason")).isEqualTo("SUBMISSION_VERSION_REPLACED");
+      assertThat(row.get("from_status")).isEqualTo("SUSPENDED");
+    }
+    var search = outbox("catalog.search.events");
+    assertThat(search).hasSize(searchEventsBefore + 1);
+    assertThat(search.getLast().path("data").path("place").path("addressLine").asString())
+        .isEqualTo("Кронверкский пр., 51");
+    assertThat(search.getLast().path("data").path("offers")).hasSize(3);
+    var card = body(call("GET", "/api/v1/catalog/places/" + publication.placeId(), null, null));
+    assertThat(card.path("offers")).hasSize(1);
+    assertThat(card.path("offers").get(0).path("id").asString()).isEqualTo(fresh.id().toString());
+
+    receive(statusEvent(second, 10, "APPROVED", "PUBLISHED", 13));
+    assertThat(workflowEvents("SubmissionSuspended")).hasSize(1);
+    assertThat(workflowEvents("SubmissionArchived")).isEmpty();
+  }
+
+  @Test
+  void correctionKeepsNewerPlaceDataUnlessAuthorAlsoChangedPlace() throws Exception {
+    var untouched = published(newPlace(1));
+    moderate("suspend", "offers", untouched.offers().getFirst(), "Проверяем", 200);
+    reopenUntilChangesRequested(untouched.command());
+    renamePlaceByAnotherSubmission(untouched.placeId(), "Зерно на Кронверкском");
+    var sameAddress =
+        correction(
+            untouched.command(),
+            new CardSnapshot(place(), List.of(offer("Новые условия")), List.of()),
+            null);
+    receive(versionEvent(sameAddress, "SubmissionSubmitted", 8));
+    receive(metadataEvent(sameAddress));
+    receive(statusEvent(sameAddress, 9, "IN_REVIEW", "APPROVED", 12));
+    assertThat(worker.publishBatch(10)).isEqualTo(1);
+    assertThat(publicationOutcome(untouched.command())).isEqualTo("PUBLISHED");
+    assertThat(catalog.place(untouched.placeId()).orElseThrow().name())
+        .isEqualTo("Зерно на Кронверкском");
+
+    var moved = published(newPlace(1));
+    moderate("suspend", "offers", moved.offers().getFirst(), "Проверяем", 200);
+    reopenUntilChangesRequested(moved.command());
+    renamePlaceByAnotherSubmission(moved.placeId(), "Зерно, новая вывеска");
+    var newAddress =
+        correction(
+            moved.command(),
+            new CardSnapshot(movedPlace(), List.of(offer("Новые условия")), List.of()),
+            null);
+    receive(versionEvent(newAddress, "SubmissionSubmitted", 8));
+    receive(metadataEvent(newAddress));
+    receive(statusEvent(newAddress, 9, "IN_REVIEW", "APPROVED", 12));
     assertThat(worker.publishBatch(10)).isEqualTo(1);
     var state =
         jdbc.queryForMap(
-            "SELECT publication_outcome,publication_error FROM catalog_submission_state", Map.of());
+            "SELECT publication_outcome,publication_error FROM catalog_submission_state"
+                + " WHERE submission_id=:id",
+            Map.of("id", moved.command().submissionId()));
     assertThat(state.get("publication_outcome")).isEqualTo("BLOCKED");
-    assertThat(state.get("publication_error")).isEqualTo("SUBMISSION_ALREADY_PUBLISHED");
-    assertThat(count("places")).isEqualTo(1);
-    assertThat(count("offers")).isEqualTo(1);
-    assertThat(count("catalog_publications")).isEqualTo(1);
+    assertThat(state.get("publication_error")).isEqualTo("PLACE_VERSION_CONFLICT");
+    Place kept = catalog.place(moved.placeId()).orElseThrow();
+    assertThat(kept.name()).isEqualTo("Зерно, новая вывеска");
+    assertThat(kept.addressLine()).isEqualTo("Кронверкский пр., 49");
+    assertThat(catalog.offer(moved.offers().getFirst()).orElseThrow().status())
+        .isEqualTo(OfferStatus.SUSPENDED);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM catalog_publications WHERE version_id=:version",
+                Map.of("version", newAddress.versionId()),
+                Integer.class))
+        .isZero();
+  }
+
+  @Test
+  void correctedChangeAfterReopenReturnsSuspendedOfferWithNewConditions() throws Exception {
+    var original = published(newPlace(1));
+    UUID offerId = original.offers().getFirst();
+    var change = published(change(offerId, "Скидка 20%", LocalDate.of(2026, 12, 31)));
+    moderate("suspend", "offers", offerId, "Условия изменились", 200);
+    var suspended = workflowEvents("SubmissionSuspended");
+    assertThat(suspended).hasSize(1);
+    assertThat(suspended.getFirst().path("data").path("submissionId").asString())
+        .isEqualTo(change.command().submissionId().toString());
+
+    var first = change.command();
+    receive(statusEvent(first, 4, "PUBLISHED", "SUSPENDED", 6));
+    receive(statusEvent(first, 5, "SUSPENDED", "PENDING_REVIEW", 7));
+    receive(statusEvent(first, 6, "PENDING_REVIEW", "IN_REVIEW", 8));
+    Offer hidden = catalog.offer(offerId).orElseThrow();
+    Place place = catalog.place(hidden.placeId()).orElseThrow();
+    var corrected =
+        correction(
+            first,
+            new CardSnapshot(
+                place.data(),
+                List.of(offerData(offerId, "Скидка 25% по будням", LocalDate.of(2027, 1, 31))),
+                List.of()),
+            hidden.rowVersion());
+    receive(versionEvent(corrected, "SubmissionVersionCreated", 7));
+    receive(metadataEvent(corrected));
+    receive(statusEvent(corrected, 8, "IN_REVIEW", "APPROVED", 12));
+
+    assertThat(worker.publishBatch(10)).isEqualTo(1);
+    assertThat(publicationOutcome(first)).isEqualTo("PUBLISHED");
+    Offer returned = catalog.offer(offerId).orElseThrow();
+    assertThat(returned.status()).isEqualTo(OfferStatus.ACTIVE);
+    assertThat(returned.data().conditions()).isEqualTo("Скидка 25% по будням");
+    assertThat(returned.approvedVersionId()).isEqualTo(corrected.versionId());
+    assertThat(workflowEvents("OfferPublicationConflicted")).isEmpty();
+    var data = workflowEvents("OfferPublished").getLast().path("data");
+    assertThat(data.path("versionId").asString()).isEqualTo(corrected.versionId().toString());
+    assertThat(data.path("offerIds").get(0).asString()).isEqualTo(offerId.toString());
+    var reinstated =
+        jdbc.queryForMap(
+            "SELECT actor_id,reason,from_status::text AS from_status,to_status::text AS to_status"
+                + " FROM catalog_lifecycle_actions WHERE action='REINSTATE'",
+            Map.of());
+    assertThat(reinstated.get("actor_id")).isNull();
+    assertThat(reinstated.get("from_status")).isEqualTo("SUSPENDED");
+    assertThat(reinstated.get("to_status")).isEqualTo("ACTIVE");
+    assertThat(body(call("GET", "/api/v1/catalog/places/" + place.id(), null, null)).path("offers"))
+        .hasSize(1);
+  }
+
+  @Test
+  void changeRenewsExpiredOfferButNotOfferSuspendedForAnotherSubmission() throws Exception {
+    var original = published(newPlace(2));
+    UUID expired = original.offers().get(0);
+    UUID hidden = original.offers().get(1);
+    jdbc.update(
+        "UPDATE offers SET status='EXPIRED',row_version=row_version+1 WHERE id=:id",
+        Map.of("id", expired));
+
+    published(change(expired, "Продлили до конца января", LocalDate.of(2027, 1, 31)));
+    Offer renewed = catalog.offer(expired).orElseThrow();
+    assertThat(renewed.status()).isEqualTo(OfferStatus.ACTIVE);
+    assertThat(renewed.data().validUntil()).isEqualTo(LocalDate.of(2027, 1, 31));
+    assertThat(count("catalog_lifecycle_actions")).isZero();
+
+    moderate("suspend", "offers", hidden, "Жалоба на условия", 200);
+    var foreign = change(hidden, "Другая формулировка", LocalDate.of(2026, 12, 31));
+    receive(versionEvent(foreign, "SubmissionSubmitted", 1));
+    receive(metadataEvent(foreign));
+    receive(statusEvent(foreign, 2, "IN_REVIEW", "APPROVED", 4));
+    assertThat(worker.publishBatch(10)).isEqualTo(1);
+    assertThat(catalog.offer(hidden).orElseThrow().status()).isEqualTo(OfferStatus.SUSPENDED);
+    var conflicts = workflowEvents("OfferPublicationConflicted");
+    assertThat(conflicts).hasSize(1);
+    assertThat(conflicts.getFirst().path("data").path("submissionId").asString())
+        .isEqualTo(foreign.submissionId().toString());
+  }
+
+  @Test
+  void reapprovalAfterEveryOfferWasArchivedConfirmsThenArchivesSubmission() throws Exception {
+    var publication = published(newPlace(1));
+    var command = publication.command();
+    UUID offer = publication.offers().getFirst();
+    moderate("suspend", "offers", offer, "Проверяем", 200);
+    receive(statusEvent(command, 4, "PUBLISHED", "SUSPENDED", 6));
+    receive(statusEvent(command, 5, "SUSPENDED", "PENDING_REVIEW", 7));
+    moderate("archive", "offers", offer, "Заведение закрылось во время проверки", 200);
+    assertThat(workflowEvents("SubmissionArchived")).isEmpty();
+    receive(statusEvent(command, 6, "PENDING_REVIEW", "IN_REVIEW", 8));
+    receive(statusEvent(command, 7, "IN_REVIEW", "APPROVED", 9));
+
+    assertThat(worker.publishBatch(10)).isEqualTo(1);
+    assertThat(catalog.offer(offer).orElseThrow().status()).isEqualTo(OfferStatus.ARCHIVED);
+    assertThat(workflowEvents("OfferPublished")).hasSize(2);
+    receive(statusEvent(command, 8, "APPROVED", "PUBLISHED", 10));
+    var archived = workflowEvents("SubmissionArchived");
+    assertThat(archived).hasSize(1);
+    assertThat(archived.getFirst().path("data").path("expectedRowVersion").asInt()).isEqualTo(10);
+    assertThat(archived.getFirst().path("data").path("reason").asString())
+        .isEqualTo("Заведение закрылось во время проверки");
+  }
+
+  @Test
+  void moderatorCommandWaitsForPublicationWorkerInsteadOfDeadlocking() throws Exception {
+    var publication = published(newPlace(1));
+    UUID offer = publication.offers().getFirst();
+    UUID submission = publication.command().submissionId();
+    var submissionLocked = new CountDownLatch(1);
+    var executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> workerTransaction =
+          executor.submit(() ->
+              tx.executeWithoutResult(status -> {
+                jdbc.queryForList(
+                    "SELECT submission_id FROM catalog_submission_state"
+                        + " WHERE submission_id=:id FOR UPDATE",
+                    Map.of("id", submission));
+                submissionLocked.countDown();
+                awaitBlockedBackend();
+                catalog.lockPlace(publication.placeId()).orElseThrow();
+                catalog.lockOffer(offer).orElseThrow();
+              }));
+      assertThat(submissionLocked.await(30, TimeUnit.SECONDS)).isTrue();
+      var moderator =
+          CompletableFuture.supplyAsync(() -> {
+            try {
+              return moderateRaw("suspend", "offers", offer, "Жалоба во время публикации");
+            } catch (Exception failure) {
+              throw new IllegalStateException(failure);
+            }
+          });
+      workerTransaction.get(60, TimeUnit.SECONDS);
+      var response = moderator.get(60, TimeUnit.SECONDS);
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+      assertThat(catalog.offer(offer).orElseThrow().status()).isEqualTo(OfferStatus.SUSPENDED);
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  void publicResponsesStayCacheableAndRejectedUrlsUseProblemJson() throws Exception {
+    var publication = published(newPlace(1));
+    var card = call("GET", "/api/v1/catalog/places/" + publication.placeId(), null, null);
+    assertThat(card.statusCode()).isEqualTo(200);
+    assertThat(card.headers().firstValue("Cache-Control")).isEmpty();
+    assertThat(card.headers().firstValue("Pragma")).isEmpty();
+    assertThat(card.headers().firstValue("X-Content-Type-Options")).contains("nosniff");
+    var moderation =
+        call(
+            "GET",
+            "/api/v1/catalog/moderation/offers/" + publication.offers().getFirst(),
+            token(claims("MODERATOR")),
+            null);
+    assertThat(moderation.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+    assertProblem(
+        call("GET", "/api/v1/catalog/places/" + publication.placeId() + ";x=1", null, null),
+        400,
+        "MALFORMED_REQUEST");
   }
 
   @Test
@@ -504,6 +772,108 @@ class OfferLifecycleTest {
             ids.add(UUID.fromString(id.toString()));
           return ids;
         });
+  }
+
+  void reopenUntilChangesRequested(ReviewedSubmission command) {
+    receive(statusEvent(command, 4, "PUBLISHED", "SUSPENDED", 6));
+    receive(statusEvent(command, 5, "SUSPENDED", "PENDING_REVIEW", 7));
+    receive(statusEvent(command, 6, "PENDING_REVIEW", "IN_REVIEW", 8));
+    receive(statusEvent(command, 7, "IN_REVIEW", "CHANGES_REQUESTED", 9));
+  }
+
+  ReviewedSubmission correction(
+      ReviewedSubmission first, CardSnapshot payload, Integer baseOfferRowVersion) {
+    return new ReviewedSubmission(
+        first.submissionId(),
+        UUID.randomUUID(),
+        first.versionNo() + 1,
+        12,
+        first.type(),
+        payload,
+        first.resolvedTimezone(),
+        baseOfferRowVersion,
+        first.basePlaceRowVersion(),
+        first.correlationId());
+  }
+
+  ReviewedSubmission change(UUID offerId, String conditions, LocalDate validUntil) {
+    Offer current = catalog.offer(offerId).orElseThrow();
+    Place place = catalog.place(current.placeId()).orElseThrow();
+    return new ReviewedSubmission(
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        1,
+        4,
+        ReviewedSubmission.Type.CHANGE,
+        new CardSnapshot(
+            place.data(), List.of(offerData(offerId, conditions, validUntil)), List.of()),
+        "Europe/Moscow",
+        current.rowVersion(),
+        null,
+        "submission-flow-1");
+  }
+
+  OfferData offerData(UUID id, String conditions, LocalDate validUntil) {
+    return new OfferData(
+        id,
+        conditions,
+        DiscountType.PERCENT,
+        new BigDecimal("15"),
+        new Source(SourceType.WEBSITE, "https://example.com/students", null),
+        LocalDate.of(2026, 11, 1),
+        validUntil,
+        List.of());
+  }
+
+  PlaceData movedPlace() {
+    return new PlaceData(
+        null,
+        "Кофейня «Зерно»",
+        "Санкт-Петербург",
+        "Кронверкский пр., 51",
+        new Location(59.9573, 30.3090),
+        "cafe");
+  }
+
+  void renamePlaceByAnotherSubmission(UUID placeId, String name) {
+    Place current = catalog.place(placeId).orElseThrow();
+    PlaceData data = current.data();
+    catalog.updatePlace(
+        new PlaceData(
+            placeId, name, data.city(), data.addressLine(), data.location(), data.categoryCode()),
+        current.timezone(),
+        current.rowVersion(),
+        Instant.parse("2026-11-06T10:00:00Z"));
+  }
+
+  String publicationOutcome() {
+    return jdbc.queryForObject(
+        "SELECT publication_outcome FROM catalog_submission_state", Map.of(), String.class);
+  }
+
+  String publicationOutcome(ReviewedSubmission command) {
+    return jdbc.queryForObject(
+        "SELECT publication_outcome FROM catalog_submission_state WHERE submission_id=:id",
+        Map.of("id", command.submissionId()),
+        String.class);
+  }
+
+  void awaitBlockedBackend() {
+    for (int attempt = 0; attempt < 200; attempt++) {
+      Integer waiting =
+          jdbc.getJdbcTemplate()
+              .queryForObject(
+                  "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock'",
+                  Integer.class);
+      if (waiting != null && waiting > 0) return;
+      try {
+        Thread.sleep(50);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(interrupted);
+      }
+    }
+    throw new IllegalStateException("moderator request never waited for a lock");
   }
 
   ReviewedSubmission newPlace(int offers) {

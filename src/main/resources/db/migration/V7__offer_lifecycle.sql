@@ -1,6 +1,6 @@
 CREATE TABLE catalog_lifecycle_actions (
     id uuid PRIMARY KEY,
-    action varchar(16) NOT NULL CHECK (action IN ('SUSPEND', 'RESTORE', 'ARCHIVE', 'REINSTATE')),
+    action varchar(16) NOT NULL CHECK (action IN ('SUSPEND', 'RESTORE', 'ARCHIVE', 'REINSTATE', 'REPLACE')),
     offer_id uuid NOT NULL REFERENCES offers(id),
     from_status offer_status NOT NULL,
     to_status offer_status NOT NULL,
@@ -9,7 +9,7 @@ CREATE TABLE catalog_lifecycle_actions (
     reason varchar(2000) NOT NULL CHECK (btrim(reason) <> ''),
     correlation_id varchar(64),
     occurred_at timestamptz NOT NULL,
-    CONSTRAINT catalog_lifecycle_actor_matches_action CHECK ((action = 'REINSTATE') = (actor_id IS NULL)),
+    CONSTRAINT catalog_lifecycle_actor_matches_action CHECK ((action IN ('REINSTATE', 'REPLACE')) = (actor_id IS NULL)),
     CONSTRAINT catalog_lifecycle_status_changes CHECK (from_status <> to_status)
 );
 
@@ -33,3 +33,5 @@ CREATE TABLE catalog_submission_notices (
 );
 
 CREATE INDEX offers_approved_version_status_idx ON offers(approved_version_id, status);
+
+ALTER TABLE catalog_publications ADD COLUMN place_row_version int CHECK (place_row_version >= 0);
