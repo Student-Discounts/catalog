@@ -57,15 +57,15 @@ public class CatalogQueries {
   }
 
   public OfferView offer(UUID id) {
-    var offer = repository.offer(id).orElseThrow(CatalogQueries::notFound);
-    var place = repository.place(offer.placeId()).orElseThrow(CatalogQueries::notFound);
+    var snapshot = repository.offerSnapshot(id).orElseThrow(CatalogQueries::notFound);
+    var offer = snapshot.offer();
     return new OfferView(
         offer.id(),
         offer.placeId(),
         offer.status(),
         offer.rowVersion(),
-        place.rowVersion(),
-        repository.payload(id));
+        snapshot.place().rowVersion(),
+        snapshot.payload());
   }
 
   private static ResponseStatusException notFound() {
