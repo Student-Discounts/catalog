@@ -87,7 +87,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "description": "Missing or invalid token: UNAUTHORIZED",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -97,7 +97,7 @@
             }
           },
           "403": {
-            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "description": "No REPORT_REVIEW permission: FORBIDDEN",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -107,7 +107,7 @@
             }
           },
           "404": {
-            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "description": "Unknown object: NOT_FOUND",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -117,7 +117,7 @@
             }
           },
           "503": {
-            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "description": "Auth keys or database unavailable: DEPENDENCY_UNAVAILABLE",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -161,7 +161,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "description": "Missing or invalid token: UNAUTHORIZED",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -171,7 +171,7 @@
             }
           },
           "403": {
-            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "description": "No REPORT_REVIEW permission: FORBIDDEN",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -181,7 +181,7 @@
             }
           },
           "404": {
-            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "description": "Unknown object: NOT_FOUND",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -191,7 +191,7 @@
             }
           },
           "503": {
-            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "description": "Auth keys or database unavailable: DEPENDENCY_UNAVAILABLE",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -255,7 +255,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "description": "Missing or invalid token: UNAUTHORIZED",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -265,7 +265,7 @@
             }
           },
           "403": {
-            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "description": "No REPORT_REVIEW permission: FORBIDDEN",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -275,7 +275,7 @@
             }
           },
           "404": {
-            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "description": "Unknown object: NOT_FOUND",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -285,7 +285,7 @@
             }
           },
           "503": {
-            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "description": "Auth keys or database unavailable: DEPENDENCY_UNAVAILABLE",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -359,7 +359,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "description": "Missing or invalid token: UNAUTHORIZED",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -369,7 +369,7 @@
             }
           },
           "403": {
-            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "description": "No REPORT_REVIEW permission: FORBIDDEN",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -379,7 +379,7 @@
             }
           },
           "404": {
-            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "description": "Unknown object: NOT_FOUND",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -389,7 +389,7 @@
             }
           },
           "503": {
-            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "description": "Auth keys or database unavailable: DEPENDENCY_UNAVAILABLE",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -463,7 +463,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "description": "Missing or invalid token: UNAUTHORIZED",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -473,7 +473,7 @@
             }
           },
           "403": {
-            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "description": "No REPORT_REVIEW permission: FORBIDDEN",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -483,7 +483,7 @@
             }
           },
           "404": {
-            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "description": "Unknown object: NOT_FOUND",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -493,7 +493,7 @@
             }
           },
           "503": {
-            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "description": "Auth keys or database unavailable: DEPENDENCY_UNAVAILABLE",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -567,7 +567,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token: U, N, A, U, T, H, O, R, I, Z, E, D",
+            "description": "Missing or invalid token: UNAUTHORIZED",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -577,7 +577,7 @@
             }
           },
           "403": {
-            "description": "No REPORT_REVIEW permission: F, O, R, B, I, D, D, E, N",
+            "description": "No REPORT_REVIEW permission: FORBIDDEN",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -587,7 +587,7 @@
             }
           },
           "404": {
-            "description": "Unknown object: N, O, T, _, F, O, U, N, D",
+            "description": "Unknown object: NOT_FOUND",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -597,7 +597,7 @@
             }
           },
           "503": {
-            "description": "Auth keys or database unavailable: D, E, P, E, N, D, E, N, C, Y, _, U, N, A, V, A, I, L, A, B, L, E",
+            "description": "Auth keys or database unavailable: DEPENDENCY_UNAVAILABLE",
             "content": {
               "application/problem+json": {
                 "schema": {
