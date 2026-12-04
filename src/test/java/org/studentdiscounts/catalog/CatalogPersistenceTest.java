@@ -387,12 +387,17 @@ class CatalogPersistenceTest {
                 List.of(new Attachment(proofId, Attachment.Purpose.PROOF, 1)),
                 null,
                 null));
-    var payload = catalog.payload(result.offerIds().get(1));
+    var payload = catalog.offerSnapshot(result.offerIds().get(1)).orElseThrow().payload();
     assertThat(payload.path("attachments").get(0).path("mediaAssetId").asText())
         .isEqualTo(proofId.toString());
     assertThat(payload.path("attachments").get(0).path("offerIndex").asInt()).isZero();
-    assertThat(catalog.payload(result.offerIds().getFirst()).path("attachments").isEmpty())
-        .isTrue();
+    assertThat(
+            catalog
+                .offerSnapshot(result.offerIds().getFirst())
+                .orElseThrow()
+                .payload()
+                .path("attachments"))
+        .isEmpty();
   }
 
   @Test
@@ -457,7 +462,7 @@ class CatalogPersistenceTest {
 
   @Test
   void internalReadApiMatchesSubmissionConsumerFields() throws Exception {
-    var result = publications.publish(newPlace(1));
+    var result = publications.publish(newPlace(2));
     var category = get("/catalog/v1/categories/cafe", 200);
     assertThat(category.path("code").asText()).isEqualTo("cafe");
     assertThat(category.path("isActive").asBoolean()).isTrue();
@@ -468,6 +473,8 @@ class CatalogPersistenceTest {
     var offer = get("/catalog/v1/offers/" + result.offerIds().getFirst(), 200);
     assertThat(offer.path("placeId").asText()).isEqualTo(result.placeId().toString());
     assertThat(offer.path("status").asText()).isEqualTo("ACTIVE");
+    assertThat(offer.path("placeRowVersion").isInt()).isTrue();
+    assertThat(offer.path("placeRowVersion")).isEqualTo(place.path("rowVersion"));
     assertThat(
             offer
                 .path("payload")
@@ -478,6 +485,23 @@ class CatalogPersistenceTest {
                 .path("timeUntil")
                 .asText())
         .isEqualTo("24:00");
+    var existing = catalog.place(result.placeId()).orElseThrow();
+    var renamed =
+        new PlaceData(
+            existing.id(),
+            "Новое название",
+            existing.city(),
+            existing.addressLine(),
+            existing.location(),
+            existing.categoryCode());
+    var secondOffer = offer("Правка").identified(result.offerIds().get(1));
+    publications.publish(
+        reviewed(ReviewedSubmission.Type.CHANGE, renamed, List.of(secondOffer), List.of(), 0, 0));
+    var refreshed = get("/catalog/v1/offers/" + result.offerIds().getFirst(), 200);
+    assertThat(refreshed.path("rowVersion")).isEqualTo(offer.path("rowVersion"));
+    assertThat(refreshed.path("placeRowVersion").asInt(-1)).isEqualTo(1);
+    assertThat(refreshed.path("payload").path("place").path("name").asText())
+        .isEqualTo(renamed.name());
     get("/catalog/v1/places/" + UUID.randomUUID(), 404);
     get("/catalog/v1/offers/not-a-uuid", 400);
   }
@@ -517,7 +541,7 @@ class CatalogPersistenceTest {
   void serializesRealContractExamplesWithoutNullSourceMembers() throws Exception {
     var command = newPlace(1);
     var result = publications.publish(command);
-    JsonNode payload = catalog.payload(result.offerIds().getFirst());
+    JsonNode payload = catalog.offerSnapshot(result.offerIds().getFirst()).orElseThrow().payload();
     assertThat(payload.path("offers").get(0).path("validFrom").asText()).isEqualTo("2026-11-01");
     CardSnapshot restored = json.treeToValue(payload, CardSnapshot.class);
     assertThat(restored.place().id()).isEqualTo(result.placeId());
@@ -1408,13 +1432,52 @@ class CatalogPersistenceTest {
   }
 
   private JsonNode get(String path, int status) throws Exception {
+    return send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET(), status);
+  }
+
+  private JsonNode send(HttpRequest.Builder request, int status) throws Exception {
     try (var http = HttpClient.newHttpClient()) {
-      var response =
-          http.send(
-              HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build(),
-              HttpResponse.BodyHandlers.ofString());
+      var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
       assertThat(response.statusCode()).isEqualTo(status);
-      return response.body().isBlank() ? json.createObjectNode() : json.readTree(response.body());
+      JsonNode body =
+          response.body().isBlank() ? json.createObjectNode() : json.readTree(response.body());
+      if (status >= 400) {
+        assertThat(response.headers().firstValue("Content-Type").orElse(""))
+            .startsWith("application/problem+json");
+        assertThat(body.path("status").asInt()).isEqualTo(status);
+        assertThat(body.path("type").asText()).isEqualTo("about:blank");
+        assertThat(body.path("code").asText()).isNotBlank();
+      }
+      return body;
     }
+  }
+
+  @Test
+  void errorsUseProblemJson() throws Exception {
+    assertThat(get("/api/v1/catalog/unknown", 404).path("code").asText()).isEqualTo("NOT_FOUND");
+    assertThat(get("/unknown-root", 404).path("code").asText()).isEqualTo("NOT_FOUND");
+    assertThat(get("/api/v1/catalog/places/not-a-uuid", 400).path("code").asText())
+        .isEqualTo("MALFORMED_REQUEST");
+    var deleted =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://127.0.0.1:" + port + "/api/v1/catalog/places/" + UUID.randomUUID()))
+            .DELETE();
+    assertThat(send(deleted, 405).path("code").asText()).isEqualTo("METHOD_NOT_ALLOWED");
+    var correlated =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://127.0.0.1:" + port + "/api/v1/catalog/places/" + UUID.randomUUID()))
+            .header("X-Correlation-ID", "gateway-test-1")
+            .GET();
+    assertThat(send(correlated, 404).path("correlationId").asText()).isEqualTo("gateway-test-1");
+    var forged =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://127.0.0.1:" + port + "/api/v1/catalog/places/" + UUID.randomUUID()))
+            .header("X-Correlation-ID", "bad value with spaces")
+            .GET();
+    assertThat(send(forged, 404).has("correlationId")).isFalse();
   }
 }

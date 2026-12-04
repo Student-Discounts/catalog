@@ -18,9 +18,11 @@
 
 ## Границы интеграции
 
-Реализация опирается на `submission dev 5cc3d1c` и принятые документы `docs dev 4f4dd1f`. Search пока содержит каркас приложения.
+Реализация опирается на `submission dev c8c1eed` и принятые документы `docs dev 4f4dd1f`.
 
-**Новое событие `SubmissionPublicationMetadata` ещё нужно добавить на стороне Submission.** Действующие события не передают сохранённый часовой пояс версии и исходную версию места. Каталог уже принимает отдельный metadata-контракт и ждёт недостающие данные, не публикуя непроверенную карточку. Код коллег не изменён.
+Submission публикует `SubmissionPublicationMetadata` с dev 9b20c4b (submission#3): сохранённый часовой пояс версии, тип заявки и исходную версию места. Каталог публикует карточку только после APPROVED, снимка и metadata одной версии.
+
+Search: consumer `CatalogChanged` есть в ветках `feature/search-core` и `integration/first`, в dev Search пока каркас приложения.
 
 Confluent-совместимый Registry и subject `catalog.search.events-value` выбраны здесь как конкретный вариант для последующей интеграции. Поля `CatalogChanged` соответствуют принятому контракту. Общий Registry и consumer Search ещё нужно подключить.
 
@@ -55,7 +57,11 @@ docker compose up -d --wait
 ./gradlew bootRun --args='--spring.profiles.active=local'
 ```
 
-Приложение слушает `127.0.0.1:8082`, PostgreSQL — `127.0.0.1:5434`. Локальные credentials есть только в Compose и локальном профиле. Вне локального профиля нужны `CATALOG_DB_URL`, `CATALOG_DB_USER`, `CATALOG_DB_PASSWORD`.
+Приложение слушает `127.0.0.1:8084`, PostgreSQL — `127.0.0.1:5436`. Порт 8084 совпадает с upstream каталога в Kong (`gateway/kong.yml`), 5436 выбран, чтобы не пересекаться с базами auth (5432), submission (5433), moderation (5434), media и search (5435).
+
+Ошибки сервиса, включая неизвестный путь, возвращаются в формате `application/problem+json`: `type`, `status`, `code` и `correlationId` из заголовка `X-Correlation-ID`.
+
+Kong обращается к сервисам через `host.docker.internal`. На macOS с Colima или Docker Desktop это доходит до `127.0.0.1`. На Linux `host-gateway` указывает на адрес моста, поэтому нужен `CATALOG_BIND_ADDRESS=0.0.0.0`. По умолчанию каталог остаётся на loopback: внутренние маршруты `/catalog/v1` отдают приватные поля без сервисной аутентификации, их нельзя открывать в сеть. Локальные credentials есть только в Compose и локальном профиле. Вне локального профиля нужны `CATALOG_DB_URL`, `CATALOG_DB_USER`, `CATALOG_DB_PASSWORD`.
 
 При таком запуске доступны чтение и обработка сроков. Kafka consumer/отправители выключены, outbox сохраняется. Для включения нужны брокер, топики, metadata-издатель и Registry; флаги и порядок приведены в [инструкции интеграции](docs/INTEGRATION.md).
 
@@ -69,7 +75,7 @@ docker compose up -d --wait
 | `GET /openapi.json` | Спецификация публичного API |
 | `GET /catalog/v1/categories/{code}` | Внутренний: `code`, `name`, `sortOrder`, `isActive` |
 | `GET /catalog/v1/places/{id}` | Внутренний: место, `location.lat/lon`, `timezone`, `rowVersion` |
-| `GET /catalog/v1/offers/{id}` | Внутренний: `id`, `placeId`, `status`, `rowVersion`, полный `payload` |
+| `GET /catalog/v1/offers/{id}` | Внутренний: `id`, `placeId`, `status`, `rowVersion`, `placeRowVersion`, полный `payload` с местом той же ревизии |
 | `GET /actuator/health` | Проверка состояния без закрытых подробностей |
 
 Внутренние маршруты содержат `source.note` и ссылки на подтверждения: не публиковать их через Gateway. Submission вызывает их без bearer-токена; этот существующий контракт сохранён. Межсервисную защиту задаёт окружение, нельзя выдавать loopback-привязку за настроенную production-аутентификацию.
@@ -84,4 +90,4 @@ V1/V2 сохранены без изменений. V3 добавляет вер
 
 Сохраняйте PostgreSQL вместе с inbox/outbox и снимками. После сбоя подтверждённые сообщения могут прийти повторно. Не очищайте outbox, inbox и историю Flyway для обхода ошибки. Ошибка публикации не превращается в успех: `publication_outcome=BLOCKED` и код причины доступны в `catalog_submission_state`.
 
-Проверено 19 ноября 2026: `./gradlew javaFormat build` — **53 теста, 0 ошибок, 0 пропусков**. Полный Spring/Kafka-сценарий проверен с действующими слушателями и фоновыми обработчиками; миграции проверены как на пустой БД, так и поверх V2 с данными. Подробности и границы проверки — в [плане реализации](docs/IMPLEMENTATION-PLAN.md#6-результат-выполнения).
+Проверено 4 декабря 2026: `./gradlew javaFormat build` — **54 теста, 0 ошибок, 0 пропусков**. Полный Spring/Kafka-сценарий проверен с действующими слушателями и фоновыми обработчиками; миграции проверены как на пустой БД, так и поверх V2 с данными. Подробности и границы проверки — в [плане реализации](docs/IMPLEMENTATION-PLAN.md#6-результат-выполнения).
