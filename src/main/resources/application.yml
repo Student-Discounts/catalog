@@ -40,6 +40,16 @@ management:
   endpoint:
     health:
       show-details: never
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 5ms,10ms,25ms,50ms,100ms,200ms,300ms,500ms,800ms,1s,2s,5s,10s,30s
+
+logging:
+  pattern:
+    level: '%5p [trace_id=%X{trace_id:-} span_id=%X{span_id:-}]'
 
 catalog:
   expiration:
