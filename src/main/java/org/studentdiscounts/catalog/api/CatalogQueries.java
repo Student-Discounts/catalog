@@ -23,6 +23,7 @@ public class CatalogQueries {
       Location location,
       String categoryCode,
       String timezone,
+      UUID organizationId,
       int rowVersion) {}
 
   public record OfferView(
@@ -53,6 +54,7 @@ public class CatalogQueries {
         place.location(),
         place.categoryCode(),
         place.timezone().getId(),
+        place.organizationId(),
         place.rowVersion());
   }
 
