@@ -466,7 +466,12 @@ class CatalogPersistenceTest {
     var category = get("/catalog/v1/categories/cafe", 200);
     assertThat(category.path("code").asText()).isEqualTo("cafe");
     assertThat(category.path("isActive").asBoolean()).isTrue();
+    UUID owner = UUID.randomUUID();
+    jdbc.update(
+        "UPDATE places SET organization_id=:owner WHERE id=:id",
+        Map.of("owner", owner, "id", result.placeId()));
     var place = get("/catalog/v1/places/" + result.placeId(), 200);
+    assertThat(place.path("organizationId").asText()).isEqualTo(owner.toString());
     assertThat(place.path("timezone").asText()).isEqualTo("Europe/Moscow");
     assertThat(place.path("rowVersion").asInt()).isZero();
     assertThat(place.path("location").path("lon").asDouble()).isEqualTo(30.3083);
