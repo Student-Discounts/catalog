@@ -8,11 +8,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.studentdiscounts.catalog.events.WorkflowOutbox;
 import org.studentdiscounts.catalog.lifecycle.OfferLifecycle;
 import org.studentdiscounts.catalog.model.CardSnapshot;
+import org.studentdiscounts.catalog.observability.CorrelationScope;
 import org.studentdiscounts.catalog.publication.*;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class ApprovedPublicationWorker {
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(ApprovedPublicationWorker.class);
   private final NamedParameterJdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final CatalogPublicationService publications;
@@ -72,6 +75,12 @@ public class ApprovedPublicationWorker {
                     rs.getObject(10, Integer.class)));
     if (rows.isEmpty()) return false;
     Pending pending = rows.getFirst();
+    try (var ignored = CorrelationScope.open(pending.correlation())) {
+      return publish(pending);
+    }
+  }
+
+  private boolean publish(Pending pending) {
     var earlierOffers = publishedOffers(pending.versionId());
     if (earlierOffers.isPresent()) {
       lifecycle.reinstate(pending.versionId(), pending.correlation());
@@ -85,6 +94,10 @@ public class ApprovedPublicationWorker {
       earlierOffers.orElseThrow().forEach(id -> offers.add(id.toString()));
       workflow.record("OfferPublished", pending.correlation(), data, null);
       markOutcome(pending.submissionId(), "PUBLISHED", null);
+      LOG.info(
+          "Catalog republished reopened submission; submissionId={} versionNo={}",
+          pending.submissionId(),
+          pending.versionNo());
       return true;
     }
     String outcome = "PUBLISHED";
@@ -121,6 +134,19 @@ public class ApprovedPublicationWorker {
       error = "INVALID_REVIEWED_METADATA";
     }
     markOutcome(pending.submissionId(), outcome, error);
+    if (error == null) {
+      LOG.info(
+          "Catalog published submission; submissionId={} versionNo={}",
+          pending.submissionId(),
+          pending.versionNo());
+    } else {
+      LOG.warn(
+          "Catalog did not publish submission; submissionId={} versionNo={} outcome={} error={}",
+          pending.submissionId(),
+          pending.versionNo(),
+          outcome,
+          error);
+    }
     return true;
   }
 

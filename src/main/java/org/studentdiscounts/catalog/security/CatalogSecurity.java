@@ -12,6 +12,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
@@ -24,6 +25,8 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
 public class CatalogSecurity {
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(CatalogSecurity.class);
   public static final String MODERATION_PATHS = "/api/v1/catalog/moderation/**";
   private static final Set<String> READ_ONLY_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
@@ -40,9 +43,15 @@ public class CatalogSecurity {
           if (failure instanceof CsrfException) {
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             CatalogProblems.write(json, request, response, 401, "UNAUTHORIZED");
-          } else {
-            CatalogProblems.write(json, request, response, 403, "FORBIDDEN");
+            return;
           }
+          var authentication = SecurityContextHolder.getContext().getAuthentication();
+          LOG.warn(
+              "Catalog access denied; subject={} method={} path={}",
+              authentication == null ? null : authentication.getName(),
+              request.getMethod(),
+              request.getRequestURI());
+          CatalogProblems.write(json, request, response, 403, "FORBIDDEN");
         };
     return stateless(http.securityMatcher(MODERATION_PATHS))
         .authorizeHttpRequests(

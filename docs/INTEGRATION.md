@@ -162,6 +162,7 @@ Search в `feature/search-core` исключает из выдачи всё, к�
 | `CATALOG_BOOTSTRAP_ENABLED` | true | Первоначальные события для данных до V3 |
 | `CATALOG_AUTH_ISSUER` | http://localhost:8080 | Ожидаемый `iss`, совпадает с `SD_AUTH_ISSUER` сервиса auth |
 | `CATALOG_AUTH_JWK_SET_URI` | http://localhost:8080/.well-known/jwks.json | JWKS auth, напрямую, не через шлюз |
+| `CATALOG_METRICS_SAMPLE_DELAY_MS` | 15000 | Период съёма метрик очередей и статусов из БД |
 
 Транспортные обработчики выключены до настройки брокера, Registry и прав. Это не отключает формирование durable outbox. Секреты не входят в репозиторий; Kafka TLS/SASL и Registry-аутентификация задаются стандартными `spring.kafka.*` свойствами. Право записи в metadata/events принадлежит только доверенному Submission. Поле `producer` само по себе не аутентифицирует отправителя.
 

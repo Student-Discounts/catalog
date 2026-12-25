@@ -28,6 +28,8 @@ import org.studentdiscounts.catalog.persistence.CatalogRepository;
 
 @Service
 public class OfferLifecycle {
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(OfferLifecycle.class);
   static final String REAPPROVED_REASON = "SUBMISSION_REAPPROVED";
   static final String REPLACED_REASON = "SUBMISSION_VERSION_REPLACED";
   private static final Set<OfferStatus> SUSPENDABLE =
@@ -287,6 +289,13 @@ public class OfferLifecycle {
             .addValue("reason", reason)
             .addValue("correlation", correlationId)
             .addValue("now", Timestamp.from(now)));
+    LOG.info(
+        "Offer lifecycle action={} offerId={} from={} to={} actorId={}",
+        action,
+        offer.id(),
+        offer.status(),
+        target,
+        actorId);
   }
 
   private LifecycleResult finish(UUID placeId, List<StatusChange> changes) {

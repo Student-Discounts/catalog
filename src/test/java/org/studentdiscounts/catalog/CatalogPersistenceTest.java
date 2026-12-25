@@ -1368,7 +1368,7 @@ class CatalogPersistenceTest {
   void invalidRecordIsQuarantinedBeforeNextValidRecord() {
     var quarantine = new org.studentdiscounts.catalog.integration.InboxQuarantine(jdbc);
     var listener =
-        new org.studentdiscounts.catalog.integration.SubmissionListener(inbox, quarantine);
+        new org.studentdiscounts.catalog.integration.SubmissionListener(inbox, quarantine, json);
     var invalid =
         new org.apache.kafka.clients.consumer.ConsumerRecord<String, String>(
             "catalog.publication.metadata.v1", 0, 1, "bad-key", "{invalid");
@@ -1483,6 +1483,8 @@ class CatalogPersistenceTest {
                     "http://127.0.0.1:" + port + "/api/v1/catalog/places/" + UUID.randomUUID()))
             .header("X-Correlation-ID", "bad value with spaces")
             .GET();
-    assertThat(send(forged, 404).has("correlationId")).isFalse();
+    var replaced = send(forged, 404).path("correlationId").asString();
+    assertThat(replaced).isNotEqualTo("bad value with spaces");
+    assertThat(UUID.fromString(replaced).toString()).isEqualTo(replaced);
   }
 }
