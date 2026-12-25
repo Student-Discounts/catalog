@@ -5,6 +5,8 @@ import java.util.UUID;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+import org.studentdiscounts.catalog.duplicates.DuplicateQuery;
+import org.studentdiscounts.catalog.duplicates.PlaceDuplicates;
 import org.studentdiscounts.catalog.lifecycle.ModeratorCommand;
 import org.studentdiscounts.catalog.lifecycle.OfferLifecycle;
 import org.studentdiscounts.catalog.lifecycle.OfferLifecycle.LifecycleResult;
@@ -14,10 +16,13 @@ import org.studentdiscounts.catalog.lifecycle.OfferLifecycle.LifecycleResult;
 public class ModerationCatalogController {
   private final ModerationCatalogQueries queries;
   private final OfferLifecycle lifecycle;
+  private final PlaceDuplicates duplicates;
 
-  public ModerationCatalogController(ModerationCatalogQueries queries, OfferLifecycle lifecycle) {
+  public ModerationCatalogController(
+      ModerationCatalogQueries queries, OfferLifecycle lifecycle, PlaceDuplicates duplicates) {
     this.queries = queries;
     this.lifecycle = lifecycle;
+    this.duplicates = duplicates;
   }
 
   public record ReasonRequest(String reason) {}
@@ -30,6 +35,19 @@ public class ModerationCatalogController {
   @GetMapping("/places/{id}")
   public ModerationCatalogQueries.PlaceState place(@PathVariable UUID id) {
     return queries.place(id);
+  }
+
+  @GetMapping("/places/duplicates")
+  public PlaceDuplicates.Candidates duplicates(
+      @RequestParam(required = false) Double lat,
+      @RequestParam(required = false) Double lon,
+      @RequestParam(required = false) String name,
+      @RequestParam(required = false) String addressLine,
+      @RequestParam(required = false) String conditions,
+      @RequestParam(required = false) Integer limit) {
+    return duplicates.find(
+        DuplicateQuery.of(lat, lon, name, addressLine, conditions, limit),
+        PlaceDuplicates.Visibility.MODERATION);
   }
 
   @PostMapping("/offers/{id}/suspend")

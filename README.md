@@ -16,6 +16,7 @@
 - Приостановка, восстановление и архив предложений модератором с журналом действий. `SubmissionSuspended` и `SubmissionArchived` для Submission, `CatalogChanged` для Search, возврат в выдачу после повторного одобрения, публикация исправленной версии заявки поверх прежней.
 - Проверка access-токена auth по контракту docs#22 на маршрутах модерации.
 - Изменение (CHANGE) истёкшей скидки возвращает её в выдачу (FR-026).
+- Поиск возможных дубликатов места до создания новой карточки (FR-017): кандидаты по адресу, расстоянию, названию и условиям скидок, без автоматического объединения.
 - Сквозной `X-Correlation-ID` в ответах, логах и событиях, пробы liveness/readiness и метрики Prometheus по очередям outbox, публикациям и статусам предложений.
 
 [Подробный план и результаты анализа](docs/IMPLEMENTATION-PLAN.md) · [Контракты, настройки и интеграция](docs/INTEGRATION.md) · [Публичный OpenAPI](src/main/resources/static/openapi.json)
@@ -76,6 +77,7 @@ Kong обращается к сервисам через `host.docker.internal`.
 | Маршрут | Доступ и содержание |
 |---|---|
 | `GET /api/v1/catalog/places/{id}` | Публичная карточка с доступными предложениями, без закрытых заметок и подтверждений |
+| `GET /api/v1/catalog/places/duplicates?lat&lon&name&addressLine&conditions&limit` | Возможные дубликаты среди опубликованных мест для формы новой карточки |
 | `GET /openapi.json` | Спецификация публичного API |
 | `GET /catalog/v1/categories/{code}` | Внутренний: `code`, `name`, `sortOrder`, `isActive` |
 | `GET /catalog/v1/places/{id}` | Внутренний: место, `location.lat/lon`, `timezone`, `rowVersion` |
@@ -83,6 +85,7 @@ Kong обращается к сервисам через `host.docker.internal`.
 | `GET /api/v1/catalog/moderation/offers/{id}` | Модератор: состояние предложения, публикация, история действий |
 | `GET /api/v1/catalog/moderation/places/{id}` | Модератор: место и все предложения, включая скрытые |
 | `POST /api/v1/catalog/moderation/offers/{id}/suspend` · `/restore` · `/archive` | Модератор: скрыть, вернуть, отправить в архив |
+| `GET /api/v1/catalog/moderation/places/duplicates` | Модератор: те же кандидаты среди всех мест, включая скрытые, со статусами предложений |
 | `POST /api/v1/catalog/moderation/places/{id}/archive` | Модератор: место закрылось, архив всех предложений |
 | `GET /actuator/health` | Проверка состояния без закрытых подробностей |
 | `GET /actuator/health/liveness` · `/readiness` | Пробы Kubernetes; readiness включает БД |
@@ -125,4 +128,4 @@ V1/V2 сохранены без изменений. V3 добавляет вер
 
 Сохраняйте PostgreSQL вместе с inbox/outbox и снимками. После сбоя подтверждённые сообщения могут прийти повторно. Не очищайте outbox, inbox и историю Flyway для обхода ошибки. Ошибка публикации не превращается в успех: `publication_outcome=BLOCKED` и код причины доступны в `catalog_submission_state`.
 
-Проверено 4 декабря 2026: `./gradlew javaFormat build` — **76 тестов, 0 ошибок, 0 пропусков**. Полный Spring/Kafka-сценарий проверен с действующими слушателями и фоновыми обработчиками; миграции проверены как на пустой БД, так и поверх V2 с данными. Подробности и границы проверки — в [плане реализации](docs/IMPLEMENTATION-PLAN.md#6-результат-выполнения).
+Проверено 4 декабря 2026: `./gradlew javaFormat build` — **85 тестов, 0 ошибок, 0 пропусков**. Полный Spring/Kafka-сценарий проверен с действующими слушателями и фоновыми обработчиками; миграции проверены как на пустой БД, так и поверх V2 с данными. Подробности и границы проверки — в [плане реализации](docs/IMPLEMENTATION-PLAN.md#6-результат-выполнения).
