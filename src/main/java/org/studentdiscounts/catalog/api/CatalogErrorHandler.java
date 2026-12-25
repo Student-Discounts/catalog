@@ -1,13 +1,13 @@
 package org.studentdiscounts.catalog.api;
 
 import jakarta.servlet.http.HttpServletRequest;
-import java.net.URI;
-import java.util.regex.Pattern;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -17,9 +17,11 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class CatalogErrorHandler {
-  private static final URI ABOUT_BLANK = URI.create("about:blank");
-  private static final String CORRELATION_HEADER = "X-Correlation-ID";
-  private static final Pattern CORRELATION_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+  @ExceptionHandler(CatalogRequestRejected.class)
+  public ResponseEntity<ProblemDetail> rejected(
+      CatalogRequestRejected rejection, HttpServletRequest request) {
+    return problem(rejection.status(), rejection.code(), request);
+  }
 
   @ExceptionHandler(ResponseStatusException.class)
   public ResponseEntity<ProblemDetail> status(
@@ -43,6 +45,16 @@ public class CatalogErrorHandler {
     return problem(406, "NOT_ACCEPTABLE", request);
   }
 
+  @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+  public ResponseEntity<ProblemDetail> unsupportedBody(HttpServletRequest request) {
+    return problem(415, "UNSUPPORTED_MEDIA_TYPE", request);
+  }
+
+  @ExceptionHandler(HttpMessageNotReadableException.class)
+  public ResponseEntity<ProblemDetail> unreadableBody(HttpServletRequest request) {
+    return problem(400, "MALFORMED_REQUEST", request);
+  }
+
   @ExceptionHandler(MethodArgumentTypeMismatchException.class)
   public ResponseEntity<ProblemDetail> malformed(HttpServletRequest request) {
     return problem(400, "MALFORMED_REQUEST", request);
@@ -60,14 +72,9 @@ public class CatalogErrorHandler {
 
   private static ResponseEntity<ProblemDetail> problem(
       int status, String code, HttpServletRequest request) {
-    ProblemDetail body = ProblemDetail.forStatus(status);
-    body.setType(ABOUT_BLANK);
-    body.setProperty("code", code);
-    String correlationId = request.getHeader(CORRELATION_HEADER);
-    if (correlationId != null && CORRELATION_ID.matcher(correlationId).matches()) {
-      body.setProperty("correlationId", correlationId);
-    }
-    return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(body);
+    return ResponseEntity.status(status)
+        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+        .body(CatalogProblems.problem(status, code, request));
   }
 
   private static String codeFor(int status) {

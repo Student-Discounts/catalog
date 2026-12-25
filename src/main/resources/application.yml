@@ -32,6 +32,14 @@ spring:
         request.timeout.ms: 5000
   flyway:
     enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${CATALOG_AUTH_ISSUER:http://localhost:8080}
+          jwk-set-uri: ${CATALOG_AUTH_JWK_SET_URI:http://localhost:8080/.well-known/jwks.json}
+          audiences: student-discounts-api
+          jws-algorithms: RS256
 management:
   endpoints:
     web:

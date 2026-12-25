@@ -1,14 +1,13 @@
 package org.studentdiscounts.catalog.integration;
 
-import java.sql.Timestamp;
-import java.time.Clock;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.studentdiscounts.catalog.events.WorkflowOutbox;
+import org.studentdiscounts.catalog.lifecycle.OfferLifecycle;
 import org.studentdiscounts.catalog.model.CardSnapshot;
-import org.studentdiscounts.catalog.persistence.CatalogIds;
 import org.studentdiscounts.catalog.publication.*;
 import tools.jackson.databind.ObjectMapper;
 
@@ -18,19 +17,22 @@ public class ApprovedPublicationWorker {
   private final TransactionTemplate tx;
   private final CatalogPublicationService publications;
   private final ObjectMapper json;
-  private final Clock clock;
+  private final OfferLifecycle lifecycle;
+  private final WorkflowOutbox workflow;
 
   public ApprovedPublicationWorker(
       NamedParameterJdbcTemplate jdbc,
       TransactionTemplate tx,
       CatalogPublicationService publications,
       ObjectMapper json,
-      Clock clock) {
+      OfferLifecycle lifecycle,
+      WorkflowOutbox workflow) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.publications = publications;
     this.json = json;
-    this.clock = clock;
+    this.lifecycle = lifecycle;
+    this.workflow = workflow;
   }
 
   public int publishBatch(int limit) {
@@ -70,6 +72,21 @@ public class ApprovedPublicationWorker {
                     rs.getObject(10, Integer.class)));
     if (rows.isEmpty()) return false;
     Pending pending = rows.getFirst();
+    var earlierOffers = publishedOffers(pending.versionId());
+    if (earlierOffers.isPresent()) {
+      lifecycle.reinstate(pending.versionId(), pending.correlation());
+      var data =
+          workflow.reviewedTuple(
+              pending.submissionId(),
+              pending.versionId(),
+              pending.versionNo(),
+              pending.rowVersion());
+      var offers = data.putArray("offerIds");
+      earlierOffers.orElseThrow().forEach(id -> offers.add(id.toString()));
+      workflow.record("OfferPublished", pending.correlation(), data, null);
+      markOutcome(pending.submissionId(), "PUBLISHED", null);
+      return true;
+    }
     String outcome = "PUBLISHED";
     String error = null;
     try {
@@ -103,15 +120,7 @@ public class ApprovedPublicationWorker {
       outcome = "BLOCKED";
       error = "INVALID_REVIEWED_METADATA";
     }
-    var params =
-        new org.springframework.jdbc.core.namedparam.MapSqlParameterSource()
-            .addValue("id", pending.submissionId())
-            .addValue("outcome", outcome)
-            .addValue("error", error);
-    jdbc.update(
-        "UPDATE catalog_submission_state SET publication_outcome=:outcome,publication_error=:error"
-            + " WHERE submission_id=:id",
-        params);
+    markOutcome(pending.submissionId(), outcome, error);
     return true;
   }
 
@@ -131,36 +140,44 @@ public class ApprovedPublicationWorker {
     return json.treeToValue(tree, CardSnapshot.class);
   }
 
-  private void conflictEvent(Pending pending) {
-    UUID id = CatalogIds.newId();
-    var now = clock.instant();
-    var event =
-        json.createObjectNode()
-            .put("eventId", id.toString())
-            .put("eventType", "OfferPublicationConflicted")
-            .put("schemaVersion", 1)
-            .put("producer", "catalog")
-            .put("occurredAt", now.toString())
-            .put("correlationId", pending.correlation());
-    event
-        .putObject("data")
-        .put("submissionId", pending.submissionId().toString())
-        .put("versionId", pending.versionId().toString())
-        .put("versionNo", pending.versionNo())
-        .put("expectedRowVersion", pending.rowVersion())
-        .put("reason", "CATALOG_VERSION_CONFLICT");
+  private java.util.Optional<java.util.List<UUID>> publishedOffers(UUID versionId) {
+    return jdbc
+        .query(
+            """
+            SELECT offer_ids FROM catalog_publications
+            WHERE version_id=:version AND published_at IS NOT NULL
+            """,
+            Map.of("version", versionId),
+            (rs, n) ->
+                java.util.Arrays.stream((Object[]) rs.getArray(1).getArray())
+                    .map(id -> UUID.fromString(id.toString()))
+                    .toList())
+        .stream()
+        .findFirst();
+  }
+
+  private void markOutcome(UUID submissionId, String outcome, String error) {
+    var params =
+        new org.springframework.jdbc.core.namedparam.MapSqlParameterSource()
+            .addValue("id", submissionId)
+            .addValue("outcome", outcome)
+            .addValue("error", error);
     jdbc.update(
-        "INSERT INTO catalog_outbox(id,topic,message_key,payload,occurred_at)"
-            + " VALUES(:id,'submission.workflow.v1',:key,cast(:payload as jsonb),:now)",
-        Map.of(
-            "id",
-            id,
-            "key",
-            pending.submissionId(),
-            "payload",
-            json.writeValueAsString(event),
-            "now",
-            Timestamp.from(now)));
+        "UPDATE catalog_submission_state SET publication_outcome=:outcome,publication_error=:error"
+            + " WHERE submission_id=:id",
+        params);
+  }
+
+  private void conflictEvent(Pending pending) {
+    var data =
+        workflow
+            .reviewedTuple(
+                pending.submissionId(),
+                pending.versionId(),
+                pending.versionNo(),
+                pending.rowVersion())
+            .put("reason", "CATALOG_VERSION_CONFLICT");
+    workflow.record("OfferPublicationConflicted", pending.correlation(), data, null);
   }
 
   private record Pending(
