@@ -1,5 +1,7 @@
 package org.studentdiscounts.catalog.security;
 
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.Set;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -14,6 +16,7 @@ import org.springframework.security.oauth2.server.resource.web.authentication.Be
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.firewall.RequestRejectedHandler;
 import org.studentdiscounts.catalog.api.CatalogProblems;
 import tools.jackson.databind.ObjectMapper;
@@ -22,6 +25,7 @@ import tools.jackson.databind.ObjectMapper;
 @EnableWebSecurity
 public class CatalogSecurity {
   public static final String MODERATION_PATHS = "/api/v1/catalog/moderation/**";
+  private static final Set<String> READ_ONLY_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
   @Bean
   @Order(1)
@@ -32,8 +36,14 @@ public class CatalogSecurity {
           CatalogProblems.write(json, request, response, 401, "UNAUTHORIZED");
         };
     AccessDeniedHandler forbidden =
-        (request, response, failure) ->
+        (request, response, failure) -> {
+          if (failure instanceof CsrfException) {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            CatalogProblems.write(json, request, response, 401, "UNAUTHORIZED");
+          } else {
             CatalogProblems.write(json, request, response, 403, "FORBIDDEN");
+          }
+        };
     return stateless(http.securityMatcher(MODERATION_PATHS))
         .authorizeHttpRequests(
             access -> access.anyRequest().hasAuthority(CatalogPermissions.REPORT_REVIEW))
@@ -65,7 +75,7 @@ public class CatalogSecurity {
   @Bean
   @Order(2)
   SecurityFilterChain publicChain(HttpSecurity http) throws Exception {
-    return stateless(http)
+    return stateless(http.securityMatcher(CatalogSecurity::isReadOnly))
         .headers(headers -> headers.cacheControl(cache -> cache.disable()))
         .authorizeHttpRequests(access -> access.anyRequest().permitAll())
         .build();
@@ -77,9 +87,12 @@ public class CatalogSecurity {
         CatalogProblems.write(json, request, response, 400, "MALFORMED_REQUEST");
   }
 
+  private static boolean isReadOnly(HttpServletRequest request) {
+    return READ_ONLY_METHODS.contains(request.getMethod());
+  }
+
   private static HttpSecurity stateless(HttpSecurity http) throws Exception {
-    return http.csrf(AbstractHttpConfigurer::disable)
-        .sessionManagement(
+    return http.sessionManagement(
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .requestCache(AbstractHttpConfigurer::disable)
         .formLogin(AbstractHttpConfigurer::disable)

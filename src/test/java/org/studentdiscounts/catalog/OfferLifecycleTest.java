@@ -139,6 +139,14 @@ class OfferLifecycleTest {
     var anonymous = call("GET", path, null, null);
     assertProblem(anonymous, 401, "UNAUTHORIZED");
     assertThat(anonymous.headers().firstValue("WWW-Authenticate").orElse("")).startsWith("Bearer");
+    var anonymousCommand = call("POST", path + "/suspend", null, "{\"reason\":\"spam\"}");
+    assertProblem(anonymousCommand, 401, "UNAUTHORIZED");
+    assertThat(anonymousCommand.headers().firstValue("WWW-Authenticate").orElse(""))
+        .startsWith("Bearer");
+    assertProblem(
+        call("POST", path + "/suspend", token(claims("STUDENT")), "{\"reason\":\"spam\"}"),
+        403,
+        "FORBIDDEN");
     assertProblem(call("GET", path, token(claims("STUDENT")), null), 403, "FORBIDDEN");
     assertProblem(
         call("GET", path, token(claims("MODERATOR").issuer("http://other-auth")), null),
